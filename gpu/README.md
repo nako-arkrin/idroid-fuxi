@@ -56,6 +56,31 @@ Besides what the top-level README lists:
 The build needs no firmware: the private IOGPU framework the bundle links against is
 `gpu/bundle/compat/IOGPU.framework/IOGPU.tbd`, a stub naming the one class it takes.
 
+### Xiaomi 13 (fuxi)
+
+The stock Android 16 HyperOS reports for the [Chinese Xiaomi 13 (2211133C)](https://vulkan.gpuinfo.org/displayreport.php?id=54065)
+and [global Xiaomi 13 (2211133G)](https://vulkan.gpuinfo.org/displayreport.php?id=45493)
+show Qualcomm driver 512.676.1 (Vulkan 1.3.128). It lacks `shaderInt64`,
+`shaderTessellationAndGeometryPointSize`, `shaderOutputLayer`, and
+`shaderOutputViewportIndex`. The three stage outputs are now enabled only when
+reported. The translator still requires `shaderInt64` for buffer addresses even
+when a Metal shader uses only 32-bit arithmetic. The app falls back to CPU rendering
+if the installed driver does not report `shaderInt64`.
+The [Adreno 740 report for driver 512.676.74](https://vulkan.gpuinfo.org/displayreport.php?id=45562)
+on another Xiaomi device shows the same gaps and matches the driver build reported
+by DevCheck on a Xiaomi 13 running HyperOS 3.0.2.0.
+The Android 13 [MIUI report](https://vulkan.gpuinfo.org/displayreport.php?id=18462)
+and one [Android 15 HyperOS report](https://vulkan.gpuinfo.org/displayreport.php?id=40475)
+show the same gaps. Android 16 is above the app's minimum (API 26) and the GPU
+build's target (API 33); the runtime requires Vulkan 1.3, not 1.4.
+
+Other reports for the Adreno 740, such as the
+[Android 15 Xiaomi 13 with driver 512.849.0](https://vulkan.gpuinfo.org/displayreport.php?id=47090),
+report those features but lack `VK_EXT_calibrated_timestamps`. That extension is no
+longer required to render. Without it, timed command buffers do not report GPU start
+and end times on the host clock. The public reports do not verify descriptor set
+creation or rendering on the phone.
+
 ## In the app
 
 `scripts/build-apk.sh` puts what `scripts/build-gpu.sh` built into the package: the host,
