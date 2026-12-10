@@ -1548,10 +1548,60 @@ index 9eef716df9d5ad6822c337491873d12a49f3ac40..b65850b0d2b19303bc3287b10709f394
      IdentityDomains,
      /// A constants-block record LLVM defines that the typed model has no form for (a block
 diff --git a/crates/metal2vulkan/src/lower/access/copy.rs b/crates/metal2vulkan/src/lower/access/copy.rs
-index a631335a63871e3b88652b37cdf265e3cf25a49f..2835733a0c91d1e5443bf9d4410cd032c50d4344 100644
+index a631335a63871e3b88652b37cdf265e3cf25a49f..2ce88f132c8ce3e24114c191fe26e39706a54011 100644
 --- a/crates/metal2vulkan/src/lower/access/copy.rs
 +++ b/crates/metal2vulkan/src/lower/access/copy.rs
-@@ -794,10 +794,15 @@ pub fn base<'a>(
+@@ -79,7 +79,8 @@ use super::emit::access_at;
+ use super::local::{self, Home, LocalAccess, LocalPtr};
+ use super::psb;
+ use super::{
+-    const_index, not_lowered, operand, refuse, Access, AccessPlan, BufferReach, SideReach,
++    const_index, not_lowered, operand, refuse, Access, AccessPlan, BufferReach, IndexForm,
++    SideReach,
+ };
+ 
+ /// The most units a copy or fill unrolls (the proposed threshold); a longer one is a counted loop.
+@@ -183,7 +184,11 @@ pub enum Length {
+     /// `count` whole units, then `tail` bytes (below the unit).
+     Const { count: u32, tail: u32 },
+     /// The operand `len`, an `i32` (held in a `u32`) or an `i64` (`wide`, held in a `u64`).
+-    Dynamic { len: ValueId, wide: bool },
++    Dynamic {
++        len: ValueId,
++        wide: bool,
++        extend: Option<IndexForm>,
++    },
+ }
+ 
+ /// A memory intrinsic.
+@@ -533,14 +538,22 @@ pub fn select(
+             let ty = cx
+                 .value_ty(n)
+                 .ok_or_else(|| cx.invariant("a memory intrinsic length without a type"))?;
+-            let wide = match cx.lowered_repr(n, ty)? {
+-                DemoteTy::Scalar(ScalarTy::Int { bits: 32 }) => false,
+-                DemoteTy::Scalar(ScalarTy::Int { bits: 64 }) => true,
+-                _ => return Err(refuse(AccessCause::AccessType)),
++            let (n, wide, extend) = match super::index::narrowed(cx, n) {
++                Some((n, IndexForm::AddressPair)) => (n, true, None),
++                Some((n, form)) => (n, true, Some(form)),
++                None => {
++                    let wide = match cx.lowered_repr(n, ty)? {
++                        DemoteTy::Scalar(ScalarTy::Int { bits: 32 }) => false,
++                        DemoteTy::Scalar(ScalarTy::Int { bits: 64 }) | DemoteTy::Address => true,
++                        _ => return Err(refuse(AccessCause::AccessType)),
++                    };
++                    (n, wide, None)
++                }
+             };
+             Span::Dynamic(Length::Dynamic {
+                 len: operand(cx, n)?,
+                 wide,
++                extend,
+             })
+         }
+     };
+@@ -794,10 +807,15 @@ pub fn base<'a>(
  fn wide_delta(fb: &mut FunctionBuilder<'_>, d: Delta) -> BResult<Option<SValue>> {
      Ok(match d {
          Delta::Const(0) => None,
@@ -1570,7 +1620,172 @@ index a631335a63871e3b88652b37cdf265e3cf25a49f..2835733a0c91d1e5443bf9d4410cd032
          }
          Delta::Wide(v) => Some(v),
      })
-@@ -1274,7 +1279,7 @@ pub fn emit<'c>(
+@@ -997,7 +1015,7 @@ impl Count {
+ /// A constant of `wide` (`u64`) or `u32` type.
+ fn konst(fb: &mut FunctionBuilder<'_>, wide: bool, v: u32) -> BResult<SValue> {
+     if wide {
+-        psb::k64(fb, u64::from(v))
++        psb::address_const(fb, u64::from(v))
+     } else {
+         k32(fb, v)
+     }
+@@ -1009,7 +1027,16 @@ fn konst(fb: &mut FunctionBuilder<'_>, wide: bool, v: u32) -> BResult<SValue> {
+ fn span(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, op: &MemOp) -> BResult<(Count, Count)> {
+     let (len, wide) = match op.length {
+         Length::Const { count, tail } => return Ok((Count::Const(count), Count::Const(tail))),
+-        Length::Dynamic { len, wide } => (cx.operand(fb, len)?, wide),
++        Length::Dynamic { len, wide, extend } => {
++            let len = cx.operand(fb, len)?;
++            (
++                match extend {
++                    Some(form) => dynamic::index_u64(fb, len, form)?,
++                    None => len,
++                },
++                wide,
++            )
++        }
+     };
+     // A dynamic length moves words or bytes ([`select`]).
+     if op.unit > 4 {
+@@ -1024,19 +1051,38 @@ fn span(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, op: &MemOp) -> BResul
+         if op.unit == 1 {
+             return Ok((Count::Wide(len), Count::Const(0)));
+         }
+-        let two = psb::k64(fb, 2)?;
+-        let units = fb.binary(BinOp::ShiftRightLogical, len, two)?;
+-        let low = fb.convert(ConvOp::UConvert, len, u32_)?;
++        let units = if fb.module().pair_addresses {
++            let psb::Pair { lo, hi } = psb::split(fb, len)?;
++            let two = k32(fb, 2)?;
++            let thirty = k32(fb, 30)?;
++            let carry = fb.binary(BinOp::ShiftLeftLogical, hi, thirty)?;
++            let lo = fb.binary(BinOp::ShiftRightLogical, lo, two)?;
++            let lo = fb.binary(BinOp::BitwiseOr, lo, carry)?;
++            let hi = fb.binary(BinOp::ShiftRightLogical, hi, two)?;
++            psb::join(fb, psb::Pair { lo, hi })?
++        } else {
++            let two = psb::k64(fb, 2)?;
++            fb.binary(BinOp::ShiftRightLogical, len, two)?
++        };
++        let low = psb::low_word(fb, len)?;
+         let three = k32(fb, 3)?;
+         let tail = fb.binary(BinOp::BitwiseAnd, low, three)?;
+         return Ok((Count::Wide(units), Count::Value(tail)));
+     }
+     let len = if wide {
+         // A `u64`: its low word, or `u32::MAX` where its high word is not zero.
+-        let low = fb.convert(ConvOp::UConvert, len, u32_)?;
+-        let k = psb::k64(fb, 32)?;
+-        let high = fb.binary(BinOp::ShiftRightLogical, len, k)?;
+-        let zero = psb::k64(fb, 0)?;
++        let (low, high, zero) = if fb.module().pair_addresses {
++            let psb::Pair { lo, hi } = psb::split(fb, len)?;
++            (lo, hi, k32(fb, 0)?)
++        } else {
++            let low = fb.convert(ConvOp::UConvert, len, u32_)?;
++            let k = psb::k64(fb, 32)?;
++            (
++                low,
++                fb.binary(BinOp::ShiftRightLogical, len, k)?,
++                psb::k64(fb, 0)?,
++            )
++        };
+         let over = fb.binary(BinOp::INotEqual, high, zero)?;
+         let max = k32(fb, u32::MAX)?;
+         fb.select(over, max, low)?
+@@ -1076,43 +1122,51 @@ fn units<'c>(
+     }
+     // A `u64` count (between wide endpoints) runs a `u64` counter and displacement.
+     let (n, wide) = n.value(fb)?;
+-    let ty = if wide {
+-        u64_ty(fb)?
++    let ty = fb.value_ty(n)?;
++    let pair = wide && fb.module().pair_addresses;
++    let zero = fb.module().constant(if pair {
++        Constant::Null { ty }
+     } else {
+-        fb.module().ty(SType::Int {
+-            width: 32,
+-            signed: false,
+-        })?
+-    };
+-    let zero = fb.module().constant(Constant::Scalar {
+-        ty,
+-        bits: ConstBits(0),
++        Constant::Scalar {
++            ty,
++            bits: ConstBits(0),
++        }
+     })?;
+     let var = fb.local_var(ty, Some(zero))?;
+     let counter = fb.var_ptr(var)?;
+     let body: LoopFn<'_, EmitCx<'c>> = Box::new(move |fb, cx, lc| {
+         let k = fb.load(counter, MemAccess::default())?;
+-        let done = fb.binary(BinOp::UGreaterThanEqual, k, n)?;
++        let done = if wide {
++            psb::address_cmp(fb, BinOp::UGreaterThanEqual, k, n)?
++        } else {
++            fb.binary(BinOp::UGreaterThanEqual, k, n)?
++        };
+         let exit: ArmFn<'_, EmitCx<'c>> = Box::new(move |fb, _| {
+             lc.break_(fb)?;
+             Ok(ArmEnd::Exits)
+         });
+         fb.if_(cx, done, exit, None)?;
+         let one = konst(fb, wide, 1)?;
+-        let next = fb.binary(BinOp::IAdd, k, one)?;
++        let next = if wide {
++            psb::address_add(fb, k, one)?
++        } else {
++            fb.binary(BinOp::IAdd, k, one)?
++        };
+         fb.store(counter, next, MemAccess::default())?;
+-        let index = if backward {
++        let index = if backward && wide {
++            let last = psb::address_sub(fb, n, one)?;
++            psb::address_sub(fb, last, k)?
++        } else if backward {
+             let last = fb.binary(BinOp::ISub, n, one)?;
+             fb.binary(BinOp::ISub, last, k)?
+         } else {
+             k
+         };
+-        let s = konst(fb, wide, step)?;
+-        let d = fb.binary(BinOp::IMul, index, s)?;
+         let d = if wide {
+-            Delta::Wide(d)
++            Delta::Wide(psb::scale_displacement(fb, index, u64::from(step))?)
+         } else {
+-            Delta::Value(d)
++            let s = k32(fb, step)?;
++            Delta::Value(fb.binary(BinOp::IMul, index, s)?)
+         };
+         unit(cx, fb, e.dst, e.from, d, leaf)
+     });
+@@ -1150,8 +1204,8 @@ fn tail_bytes<'c>(
+                 Delta::Value(fb.binary(BinOp::IAdd, v, k)?)
+             }
+             Count::Wide(v) => {
+-                let k = psb::k64(fb, u64::from(b))?;
+-                Delta::Wide(fb.binary(BinOp::IAdd, v, k)?)
++                let k = psb::address_const(fb, u64::from(b))?;
++                Delta::Wide(psb::address_add(fb, v, k)?)
+             }
+         };
+         match tail {
+@@ -1186,10 +1240,7 @@ fn span_copy<'c>(
+             let s = k32(fb, step)?;
+             Count::Value(fb.binary(BinOp::IMul, v, s)?)
+         }
+-        Count::Wide(v) => {
+-            let s = psb::k64(fb, u64::from(step))?;
+-            Count::Wide(fb.binary(BinOp::IMul, v, s)?)
+-        }
++        Count::Wide(v) => Count::Wide(psb::scale_displacement(fb, v, u64::from(step))?),
+     };
+     let leaf = unit_leaf(step);
+     if backward {
+@@ -1274,7 +1325,7 @@ pub fn emit<'c>(
              // is read before any overlapping unit is written.
              let d = position(cx, fb, dst, overlap)?;
              let s = position(cx, fb, src, overlap)?;
@@ -1580,7 +1795,7 @@ index a631335a63871e3b88652b37cdf265e3cf25a49f..2835733a0c91d1e5443bf9d4410cd032
              let then: ArmFn<'_, EmitCx<'c>> = Box::new(move |fb, cx| {
                  span_copy(cx, fb, e, step, n, tail, false)?;
 diff --git a/crates/metal2vulkan/src/lower/access/dynamic.rs b/crates/metal2vulkan/src/lower/access/dynamic.rs
-index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6aaaed926 100644
+index 2b39c2e99972695c87cd8f94dac14e6768db3886..1f3622255ab62d042134567b067545141a15acdb 100644
 --- a/crates/metal2vulkan/src/lower/access/dynamic.rs
 +++ b/crates/metal2vulkan/src/lower/access/dynamic.rs
 @@ -86,12 +86,12 @@ use crate::memory::roots::k64;
@@ -1639,6 +1854,15 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
  }
  
  /// A static-root load (or, `write`, store) of `leaf` through `ptr` (the access family's
+@@ -554,7 +531,7 @@ pub fn select(
+             return coherent(cx, inst, call, c);
+         }
+     }
+-    if let Some(s) = speculative_load(cx, inst, result_wide, m)? {
++    if let Some(s) = speculative_load(cx, here, inst, result_wide, m)? {
+         return Ok(Some(s));
+     }
+     Ok(Some(match &inst.kind {
 @@ -566,6 +543,12 @@ pub fn select(
          } if result_wide => {
              let base = wide_operand(cx, *base)?;
@@ -1674,7 +1898,23 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
              DynStrategy::ToInt {
                  of: stored(cx, *v)?,
                  bits,
-@@ -704,14 +693,18 @@ pub fn select(
+@@ -675,14 +664,7 @@ pub fn select(
+             atomic: None,
+             ..
+         } if wide(cx, *ptr).is_some() && !is_ptr_ty(cx, inst.ty) => {
+-            let leaf = leaf::leaf_of(
+-                cx.entry,
+-                cx.profile,
+-                &cx.memory.layouts,
+-                inst.ty,
+-                align_of(*align),
+-                cx.memory.proven_align(cx.entry, *ptr),
+-            )?;
++            let leaf = super::pointer::word_leaf(cx, *ptr, Some(here), inst.ty, *align)?;
+             DynStrategy::Load(WideAccess {
+                 ptr: plan_deref(cx, *ptr)?,
+                 value: None,
+@@ -704,14 +686,7 @@ pub fn select(
              if is_ptr_ty(cx, ty) {
                  return Err(refuse(AccessCause::PointerStore));
              }
@@ -1686,22 +1926,46 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
 -                align_of(*align),
 -                cx.memory.proven_align(cx.entry, *ptr),
 -            )?;
-+            let leaf = if super::pointer::is_pointer_int(cx, *val) {
-+                pointer_leaf(cx, ty, *align)?
-+            } else {
-+                leaf::leaf_of(
-+                    cx.entry,
-+                    cx.profile,
-+                    &cx.memory.layouts,
-+                    ty,
-+                    align_of(*align),
-+                    cx.memory.proven_align(cx.entry, *ptr),
-+                )?
-+            };
++            let leaf = super::pointer::word_leaf(cx, *ptr, Some(*val), ty, *align)?;
              let value = stored_value(cx, *val)?;
              DynStrategy::Store(WideAccess {
                  ptr: plan_deref(cx, *ptr)?,
-@@ -969,10 +962,48 @@ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
+@@ -748,6 +723,7 @@ pub fn select(
+ /// and keeps its device address.
+ fn speculative_load(
+     cx: &mut SelectCx<'_>,
++    here: Value,
+     inst: &Inst,
+     result_wide: bool,
+     m: &mut Meter,
+@@ -768,14 +744,7 @@ fn speculative_load(
+     };
+     let leaf = match (result_wide, is_ptr_ty(cx, inst.ty)) {
+         (true, _) => pointer_leaf(cx, inst.ty, *align)?,
+-        (false, false) => leaf::leaf_of(
+-            cx.entry,
+-            cx.profile,
+-            &cx.memory.layouts,
+-            inst.ty,
+-            align_of(*align),
+-            cx.memory.proven_align(cx.entry, *ptr),
+-        )?,
++        (false, false) => super::pointer::word_leaf(cx, *ptr, Some(here), inst.ty, *align)?,
+         (false, true) => return Ok(None),
+     };
+     plan_entry(cx, *ptr)?;
+@@ -955,10 +924,6 @@ fn is_null(cx: &SelectCx<'_>, v: Value) -> bool {
+     super::pointer::null_constant(cx, v)
+ }
+ 
+-fn align_of(a: Option<Align>) -> u64 {
+-    a.map_or(1, |a| a.bytes())
+-}
+-
+ // ---- Emission ----
+ 
+ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
+@@ -969,10 +934,48 @@ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
  }
  
  /// The index operand `x` (held in `form`) as its 64-bit value.
@@ -1751,7 +2015,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
          IndexForm::WordZero => fb.convert(ConvOp::UConvert, x, u64_),
          IndexForm::Word => fb.convert(ConvOp::SConvert, x, u64_),
          IndexForm::Narrow { bits } => {
-@@ -996,29 +1027,6 @@ fn index_u64(fb: &mut FunctionBuilder<'_>, x: SValue, form: IndexForm) -> BResul
+@@ -996,29 +999,6 @@ fn index_u64(fb: &mut FunctionBuilder<'_>, x: SValue, form: IndexForm) -> BResul
  
  /// The wide pointer of fields `parts` (`[root, at, host, size]`): a pointer has no root entry
  /// (every field but `at` is 0), so it is the address `at` alone.
@@ -1781,7 +2045,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
  /// The access `a` through its wide pointer: the loaded value, or the stored value's store.
  pub(super) fn wide_access(
      cx: &mut EmitCx<'_>,
-@@ -1036,8 +1044,6 @@ pub(super) fn wide_access(
+@@ -1036,8 +1016,6 @@ pub(super) fn wide_access(
  /// units).
  #[derive(Clone, Copy, Debug)]
  pub struct WideBase {
@@ -1790,7 +2054,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
      /// The pointer's `at` (a `u64`).
      at: SValue,
      /// The entry's `size` and the sink's address, under containment.
-@@ -1068,14 +1074,15 @@ fn base_with(
+@@ -1068,14 +1046,15 @@ fn base_with(
      p: SValue,
      ops: (Option<Coherence>, bool),
  ) -> BResult<WideBase> {
@@ -1810,7 +2074,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
          bounds: None,
          zero,
          units: cx.plan.families.access.psb_units,
-@@ -1089,7 +1096,7 @@ fn base_with(
+@@ -1089,7 +1068,7 @@ fn base_with(
  }
  
  /// Load (or store `stored`) `leaf` at `d` bytes (a `u64`; `None` for 0) past `b`: the words at
@@ -1819,7 +2083,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
  /// `select(inb, address, sink)`, and a load's value `select(inb, v, 0)`; an out-of-bounds store
  /// lands in the write-only sink.
  pub(super) fn wide_at(
-@@ -1100,11 +1107,10 @@ pub(super) fn wide_at(
+@@ -1100,11 +1079,10 @@ pub(super) fn wide_at(
      stored: Option<SValue>,
  ) -> BResult<Option<SValue>> {
      let at = match d {
@@ -1833,7 +2097,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
      let (base, low, inb) = match b.bounds {
          Some((size, sink)) => {
              let inb = contain::in_bounds(fb, at, size, u64::from(leaf.bytes))?;
-@@ -1119,8 +1125,8 @@ pub(super) fn wide_at(
+@@ -1119,8 +1097,8 @@ pub(super) fn wide_at(
      // Under the null floor a load reads each unit at the zero range, and a store runs nothing.
      let live = match b.zero {
          Some(zero) => {
@@ -1844,7 +2108,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
              if stored.is_none() {
                  mem = mem.outside(live, zero);
              }
-@@ -1168,8 +1174,8 @@ pub(super) struct AtomicAddress {
+@@ -1168,8 +1146,8 @@ pub(super) struct AtomicAddress {
      pub(super) inb: Option<SValue>,
  }
  
@@ -1855,7 +2119,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
  /// max(n, 4)`, naturally aligned as Metal atomic objects are, with the null floor's condition
  /// where the function dereferences a wide pointer ([`DynamicPlan::derefs`]).
  pub(super) fn atomic_address(
-@@ -1178,13 +1184,22 @@ pub(super) fn atomic_address(
+@@ -1178,13 +1156,22 @@ pub(super) fn atomic_address(
      ptr: ValueId,
      n: u32,
  ) -> BResult<AtomicAddress> {
@@ -1884,7 +2148,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
          let three = k64(fb, 3)?;
          let low = fb.binary(BinOp::BitwiseAnd, at, three)?;
          let u32_ = fb.module().ty(SType::Int {
-@@ -1198,18 +1213,35 @@ pub(super) fn atomic_address(
+@@ -1198,18 +1185,35 @@ pub(super) fn atomic_address(
      // Under the null floor an atomic runs nothing.
      let inb = match cx.plan.families.access.dynamic.derefs {
          true => {
@@ -1923,7 +2187,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
      match bits {
          1 => {
              let one = k64(fb, 1)?;
-@@ -1241,17 +1273,14 @@ fn truncated(fb: &mut FunctionBuilder<'_>, a: SValue, bits: u8) -> BResult<SValu
+@@ -1241,17 +1245,14 @@ fn truncated(fb: &mut FunctionBuilder<'_>, a: SValue, bits: u8) -> BResult<SValu
  fn wide_side(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> BResult<SValue> {
      match side {
          Side::Ptr(p) => cx.operand(fb, p),
@@ -1943,7 +2207,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
          Side::Ptr(p) => cx.operand(fb, p)?,
      };
      // A wide pointer is the address it holds.
-@@ -1271,7 +1300,7 @@ pub(super) fn static_guest_address(
+@@ -1271,7 +1272,7 @@ pub(super) fn static_guest_address(
  ) -> BResult<SValue> {
      let root = fb.composite_extract(fat, &[0])?;
      let m = fb.composite_extract(fat, &[1])?;
@@ -1952,7 +2216,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
      for t in targets {
          let Some(choice) = cx.plan.slots.get(t.slot).copied().flatten() else {
              return Err(cx.fail("a guest address names an unplanned slot"));
-@@ -1280,9 +1309,9 @@ pub(super) fn static_guest_address(
+@@ -1280,9 +1281,9 @@ pub(super) fn static_guest_address(
              crate::pipeline::interface::Window::Bounded { start, .. } => start,
              crate::pipeline::interface::Window::Whole => 0,
          };
@@ -1964,7 +2228,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
          let r = k32(fb, t.root)?;
          let here = fb.binary(BinOp::IEqual, root, r)?;
          acc = fb.select(here, guest, acc)?;
-@@ -1314,22 +1343,20 @@ pub fn emit(
+@@ -1314,22 +1315,20 @@ pub fn emit(
  ) -> BResult<()> {
      let r = match s {
          DynStrategy::Gep { base, konst, terms } => {
@@ -1993,7 +2257,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6
          }
          DynStrategy::Copy { of } => cx.operand(fb, *of)?,
          DynStrategy::Select { c, t, f } => {
-@@ -1407,7 +1434,7 @@ pub fn emit(
+@@ -1407,7 +1406,7 @@ pub fn emit(
                  IntPredicate::Slt => BinOp::SLessThan,
                  IntPredicate::Sle => BinOp::SLessThanEqual,
              };
@@ -2299,7 +2563,7 @@ index 4aec96e1f1d98da2170a992ee6bf846cc547eadc..e20f679d1826837a42bfc0e69d91abdc
              fb.store(
                  place,
 diff --git a/crates/metal2vulkan/src/lower/access/index.rs b/crates/metal2vulkan/src/lower/access/index.rs
-index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e6ad51928 100644
+index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..d5b38fceef120b01054a1d26e008580868db85f0 100644
 --- a/crates/metal2vulkan/src/lower/access/index.rs
 +++ b/crates/metal2vulkan/src/lower/access/index.rs
 @@ -22,9 +22,10 @@
@@ -2316,7 +2580,18 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
  //!
  //! **Across blocks**. An index extension has no value of its own: a use of it reads its operand,
  //! where the use stands. `select` computes the block-crossing values and `lower::emit` each block's
-@@ -62,6 +63,7 @@ pub struct IndexValues {
+@@ -36,8 +37,9 @@
+ 
+ use std::collections::{BTreeMap, BTreeSet};
+ 
++use crate::air::intrinsics::LlvmIntrinsic;
+ use crate::air::ir::{
+-    BinOp as AirBin, Body, CastOp, Const, FuncId, Inst, InstId, InstKind, Module,
++    BinOp as AirBin, Body, Callee, CastOp, Const, FuncId, Inst, InstId, InstKind, Module,
+ };
+ use crate::air::ir::{Type, Value, ValueId};
+ use crate::budget::{tree_bytes, Meter};
+@@ -62,6 +64,7 @@ pub struct IndexValues {
      pub extensions: BTreeSet<InstId>,
      /// Index words: held as their low word, a `u32`.
      pub words: BTreeSet<InstId>,
@@ -2324,15 +2599,27 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
  }
  
  /// What an index-value candidate is.
-@@ -69,6 +71,7 @@ pub struct IndexValues {
+@@ -69,13 +72,18 @@ pub struct IndexValues {
  enum Node {
      Extension,
      Word,
 +    AddressAdd,
++    LengthShift,
  }
  
  /// One use of a candidate.
-@@ -92,16 +95,27 @@ fn word_op(module: &Module, op: AirBin, b: Value) -> bool {
+ #[derive(Clone, Copy)]
+ enum Use {
+     /// An index operand of a `getelementptr` whose base is (`wide`) or is not a wide pointer.
+-    Index { wide: bool },
++    Index {
++        wide: bool,
++    },
++    Length,
+     /// An operand of index-word candidate.
+     Word(InstId),
+     /// Any other use.
+@@ -92,16 +100,27 @@ fn word_op(module: &Module, op: AirBin, b: Value) -> bool {
      }
  }
  
@@ -2363,7 +2650,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
  /// The index extensions and index words of `body` (the module docs' rules), whose GEPs' bases
  /// have the representations of `memory`. The candidates are found in one pass over the body and
  /// their uses in a second; a worklist then removes every candidate with a disqualifying use or
-@@ -112,22 +126,35 @@ fn const_word(module: &Module, v: Value) -> Option<u32> {
+@@ -112,22 +131,35 @@ fn const_word(module: &Module, v: Value) -> Option<u32> {
  /// instruction operands (every worklist item is a candidate at the start or a use or operand of one
  /// removed candidate). Its tables are charged before they are built, from the first pass's counts,
  /// and released on return; the two result sets are the plan's.
@@ -2400,13 +2687,13 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
 +            if node.is_empty() {
 +                Ok(IndexValues::default())
 +            } else {
-+                fixed_point(body, memory, &node, operands, m)
++                fixed_point(body, memory, pair, &node, operands, m)
 +            }
 +        });
      m.release(charged);
      result
  }
-@@ -139,6 +166,7 @@ fn candidates(
+@@ -139,6 +171,7 @@ fn candidates(
      module: &Module,
      func: FuncId,
      body: &Body,
@@ -2414,7 +2701,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
      node: &mut BTreeMap<InstId, Node>,
      charged: &mut usize,
      m: &mut Meter,
-@@ -151,6 +179,27 @@ fn candidates(
+@@ -151,6 +184,27 @@ fn candidates(
          }
      };
      let entry = tree_bytes(1, std::mem::size_of::<(InstId, Node)>());
@@ -2442,7 +2729,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
      let mut operands = 0usize;
      for (id, inst) in body.insts.iter() {
          m.tick(1)?;
-@@ -172,7 +221,23 @@ fn candidates(
+@@ -172,7 +226,29 @@ fn candidates(
                      Value::Inst(_) => true,
                      Value::Arg(_) => false,
                  };
@@ -2451,7 +2738,13 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
 +                    && *op == AirBin::LShr
 +                    && fits_word(*a)
 +                    && const_int(module, *b).is_some_and(|k| k < 32);
-+                if pair && *op == AirBin::Add && matches!(types.get(inst.ty), Some(Type::Int(64)))
++                if pair && *op == AirBin::Shl && fits_word(*a)
++                    && matches!(a, Value::Inst(_))
++                    && const_int(module, *b).is_some_and(|k| k < 32)
++                    && matches!(types.get(inst.ty), Some(Type::Int(64)))
++                {
++                    Some(Node::LengthShift)
++                } else if pair && *op == AirBin::Add && matches!(types.get(inst.ty), Some(Type::Int(64)))
 +                    && add_parts(module, *a, *b).is_some_and(|(v, _)| {
 +                        matches!(v, Value::Inst(d) if body.insts.get(d).is_some_and(|i| matches!(
 +                            i.kind, InstKind::Cast { op: CastOp::ZExt | CastOp::SExt, v }
@@ -2467,35 +2760,86 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
              }
              _ => None,
          };
-@@ -238,7 +303,9 @@ fn fixed_point_charged(
+@@ -190,6 +266,7 @@ fn candidates(
+ fn fixed_point(
+     body: &Body,
+     memory: &MemoryPlan,
++    pair: bool,
+     node: &BTreeMap<InstId, Node>,
+     operands_total: usize,
+     m: &mut Meter,
+@@ -205,7 +282,7 @@ fn fixed_point(
+         .saturating_add(tree_bytes(c, id))
+         .saturating_add(items.saturating_mul(2 * id));
+     m.charge(scratch)?;
+-    let result = fixed_point_charged(body, memory, node, m);
++    let result = fixed_point_charged(body, memory, pair, node, m);
+     m.release(scratch);
+     result
+ }
+@@ -213,6 +290,7 @@ fn fixed_point(
+ fn fixed_point_charged(
+     body: &Body,
+     memory: &MemoryPlan,
++    pair: bool,
+     node: &BTreeMap<InstId, Node>,
+     m: &mut Meter,
+ ) -> Result<IndexValues, Error> {
+@@ -238,7 +316,28 @@ fn fixed_point_charged(
                          record(&mut uses, *i, Use::Index { wide });
                      }
                  }
 -                InstKind::BinOp { a, b, .. } if node.get(&id) == Some(&Node::Word) => {
++                InstKind::Call(call)
++                    if pair
++                        && matches!(
++                            call.callee,
++                            Callee::Llvm {
++                                op: LlvmIntrinsic::Memcpy { .. }
++                                    | LlvmIntrinsic::Memmove { .. }
++                                    | LlvmIntrinsic::Memset { .. },
++                                ..
++                            }
++                        ) =>
++                {
++                    for (i, v) in call.args.iter().copied().enumerate() {
++                        record(&mut uses, v, if i == 2 { Use::Length } else { Use::Other });
++                    }
++                }
 +                InstKind::BinOp { a, b, .. }
-+                    if matches!(node.get(&id), Some(Node::Word | Node::AddressAdd)) =>
++                    if matches!(
++                        node.get(&id),
++                        Some(Node::Word | Node::AddressAdd | Node::LengthShift)
++                    ) =>
 +                {
                      record(&mut uses, *a, Use::Word(id));
                      record(&mut uses, *b, Use::Word(id));
                  }
-@@ -269,12 +336,14 @@ fn fixed_point_charged(
+@@ -269,12 +368,20 @@ fn fixed_point_charged(
          let own = uses.get(&n).map(Vec::as_slice).unwrap_or_default();
          // A word's low word is the index only modulo 2³²: a wide pointer's 64-bit offset needs
          // the whole value. An extension there is still extended by its form.
 +        let has_wide_use = own.iter().any(|u| matches!(u, Use::Index { wide: true }));
 +        let held_as_address = kind == Some(Node::AddressAdd) && has_wide_use;
++        let held_as_length =
++            kind == Some(Node::LengthShift) && own.iter().any(|u| matches!(u, Use::Length));
          let uses_ok = own.iter().all(|u| match u {
              Use::Other => false,
 -            Use::Word(w) => alive.contains(w),
-+            Use::Word(w) => !held_as_address && alive.contains(w),
-             Use::Index { wide } => !(*wide && kind == Some(Node::Word)),
+-            Use::Index { wide } => !(*wide && kind == Some(Node::Word)),
++            Use::Word(w) => !held_as_address && !held_as_length && alive.contains(w),
++            Use::Index { wide } => !(*wide && matches!(kind, Some(Node::Word | Node::LengthShift))),
++            Use::Length => matches!(kind, Some(Node::Extension | Node::LengthShift)),
          });
 -        let ops = if kind == Some(Node::Word) {
-+        let ops = if matches!(kind, Some(Node::Word | Node::AddressAdd)) {
++        let ops = if matches!(
++            kind,
++            Some(Node::Word | Node::AddressAdd | Node::LengthShift)
++        ) {
              operands(n)
          } else {
              Vec::new()
-@@ -295,6 +364,16 @@ fn fixed_point_charged(
+@@ -295,6 +402,26 @@ fn fixed_point_charged(
          match node.get(&id) {
              Some(Node::Extension) => out.extensions.insert(id),
              Some(Node::Word) => out.words.insert(id),
@@ -2509,10 +2853,20 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
 +                    out.words.insert(id)
 +                }
 +            }
++            Some(Node::LengthShift) => {
++                if uses
++                    .get(&id)
++                    .is_some_and(|us| us.iter().any(|u| matches!(u, Use::Length)))
++                {
++                    out.address_adds.insert(id)
++                } else {
++                    out.words.insert(id)
++                }
++            }
              None => false,
          };
      }
-@@ -305,10 +384,18 @@ fn fixed_point_charged(
+@@ -305,10 +432,18 @@ fn fixed_point_charged(
  /// function before selecting any instruction, so every query below reads the planned sets, and so
  /// does [`read_value`] for the block-crossing values.
  pub fn plan_extensions(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
@@ -2532,7 +2886,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
      Ok(())
  }
  
-@@ -342,10 +429,17 @@ pub fn is_index_word(cx: &SelectCx<'_>, at: InstId) -> bool {
+@@ -342,10 +477,17 @@ pub fn is_index_word(cx: &SelectCx<'_>, at: InstId) -> bool {
      cx.families.access.index_words.contains(&at)
  }
  
@@ -2550,7 +2904,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
      plan.index_words
          .contains(&d)
          .then_some(DemoteTy::Scalar(ScalarTy::Int { bits: 32 }))
-@@ -356,6 +450,9 @@ pub fn word_repr(plan: &AccessPlan, v: Value) -> Option<DemoteTy> {
+@@ -356,6 +498,9 @@ pub fn word_repr(plan: &AccessPlan, v: Value) -> Option<DemoteTy> {
  /// index word is read as itself, held as its low word.
  pub fn narrowed(cx: &mut SelectCx<'_>, v: Value) -> Option<(Value, IndexForm)> {
      let Value::Inst(d) = v else { return None };
@@ -2560,7 +2914,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
      if is_index_word(cx, d) {
          return Some((v, IndexForm::WordZero));
      }
-@@ -400,6 +497,39 @@ pub struct IndexWord {
+@@ -400,6 +545,58 @@ pub struct IndexWord {
      pub b: WordOperand,
  }
  
@@ -2568,21 +2922,35 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
 +pub struct AddressAdd {
 +    index: ValueId,
 +    form: IndexForm,
-+    delta: u64,
++    displacement: Displacement,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Displacement {
++    Add(u64),
++    Scale(u64),
 +}
 +
 +pub fn select_address_add(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<AddressAdd, Error> {
-+    let InstKind::BinOp { a, b, .. } = inst.kind else {
++    let InstKind::BinOp { op, a, b, .. } = inst.kind else {
 +        return Err(cx.invariant("an address sum that is not binary"));
 +    };
-+    let (v, delta) = add_parts(&cx.entry.module, a, b)
-+        .ok_or_else(|| cx.invariant("an address sum without a constant displacement"))?;
++    let (v, displacement) = if op == AirBin::Shl {
++        let n = const_int(&cx.entry.module, b)
++            .filter(|n| *n < 32)
++            .ok_or_else(|| cx.invariant("a copy length without a constant scale"))?;
++        (a, Displacement::Scale(1 << n))
++    } else {
++        let (v, delta) = add_parts(&cx.entry.module, a, b)
++            .ok_or_else(|| cx.invariant("an address sum without a constant displacement"))?;
++        (v, Displacement::Add(delta))
++    };
 +    let (index, form) =
 +        narrowed(cx, v).ok_or_else(|| cx.invariant("an address sum without a narrow index"))?;
 +    Ok(AddressAdd {
 +        index: super::operand(cx, index)?,
 +        form,
-+        delta,
++        displacement,
 +    })
 +}
 +
@@ -2593,14 +2961,19 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
 +) -> BResult<SValue> {
 +    let index = cx.operand(fb, add.index)?;
 +    let base = super::dynamic::index_u64(fb, index, add.form)?;
-+    let delta = super::psb::address_const(fb, add.delta)?;
-+    super::psb::address_add(fb, base, delta)
++    match add.displacement {
++        Displacement::Add(delta) => {
++            let delta = super::psb::address_const(fb, delta)?;
++            super::psb::address_add(fb, base, delta)
++        }
++        Displacement::Scale(scale) => super::psb::scale_displacement(fb, base, scale),
++    }
 +}
 +
  /// The index word strategy of instruction `inst` (a planned index word).
  pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Error> {
      let InstKind::BinOp { op, a, b, .. } = &inst.kind else {
-@@ -410,6 +540,7 @@ pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Erro
+@@ -410,6 +607,7 @@ pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Erro
          AirBin::Sub => BinOp::ISub,
          AirBin::Mul => BinOp::IMul,
          AirBin::Shl => BinOp::ShiftLeftLogical,
@@ -2609,28 +2982,43 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e
          AirBin::Or => BinOp::BitwiseOr,
          AirBin::Xor => BinOp::BitwiseXor,
 diff --git a/crates/metal2vulkan/src/lower/access/local.rs b/crates/metal2vulkan/src/lower/access/local.rs
-index 0b9130f18a3ca2ee75765c09929a0616a1eb56f6..9d6583362c52dc400e5017177d9e4518b8f7c5b0 100644
+index 0b9130f18a3ca2ee75765c09929a0616a1eb56f6..23532b7fbc492e22d8d9d385990c7fb7eb742747 100644
 --- a/crates/metal2vulkan/src/lower/access/local.rs
 +++ b/crates/metal2vulkan/src/lower/access/local.rs
-@@ -1216,9 +1216,13 @@ pub(crate) fn access(
+@@ -1216,9 +1216,17 @@ pub(crate) fn access(
      if value.is_some() && arena == Arena::Threadgroup {
          super::tile_memory::written(cx)?;
      }
 -    let align = align.map_or(1, |a| a.bytes());
 -    let proven = cx.memory.proven_align(cx.entry, ptr);
 -    let leaf = leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?;
-+    let leaf = if value.is_some_and(|v| super::pointer::is_pointer_int(cx, v)) {
-+        super::pointer::address_leaf(cx, ty, align)?
-+    } else {
-+        let align = align.map_or(1, |a| a.bytes());
-+        let proven = cx.memory.proven_align(cx.entry, ptr);
-+        leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?
-+    };
++    let leaf = super::pointer::word_leaf(cx, ptr, value, ty, align)?;
++    access_with_leaf(cx, arena, ptr, value, leaf)
++}
++
++fn access_with_leaf(
++    cx: &mut SelectCx<'_>,
++    arena: Arena,
++    ptr: Value,
++    value: Option<Value>,
++    leaf: Leaf,
++) -> Result<LocalAccess, Error> {
      let ptr = access_ptr(cx, ptr, arena, u64::from(leaf.bytes))?;
      if arena == Arena::Threadgroup {
          if let Some(tg) = cx.families.access.local.tg.as_mut() {
+@@ -1841,7 +1849,9 @@ pub fn select(
+         } if !is_ptr_ty(cx, inst.ty) => match home_of(cx, *ptr) {
+             None => return Ok(None),
+             Some(Home::Arena(arena)) => {
+-                LocalStrategy::Load(access(cx, arena, *ptr, None, inst.ty, *align)?)
++                let leaf = super::pointer::word_leaf(cx, *ptr, Some(here), inst.ty, *align)?;
++                use_arena(cx, arena)?;
++                LocalStrategy::Load(access_with_leaf(cx, arena, *ptr, None, leaf)?)
+             }
+             Some(home) => LocalStrategy::TypedLoad(typed_access(
+                 cx,
 diff --git a/crates/metal2vulkan/src/lower/access/mod.rs b/crates/metal2vulkan/src/lower/access/mod.rs
-index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..5ad479fc1f76d2703e3d79d9f5be0692d2f65159 100644
+index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..173f0e0b77637de4ddde6c9705fd3c59396ff2d3 100644
 --- a/crates/metal2vulkan/src/lower/access/mod.rs
 +++ b/crates/metal2vulkan/src/lower/access/mod.rs
 @@ -258,7 +258,9 @@ pub enum IndexForm {
@@ -2713,23 +3101,48 @@ index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..5ad479fc1f76d2703e3d79d9f5be0692
      let u32_ = fb.module().ty(SType::Int {
          width: 32,
          signed: false,
-@@ -1855,9 +1864,13 @@ fn select_access(
+@@ -1850,14 +1859,13 @@ fn gep_offset_indexed(
+ fn select_access(
+     cx: &mut SelectCx<'_>,
+     (ptr, value): (Value, Option<Value>),
++    loaded: Option<Value>,
+     (ty, align): (crate::air::ir::TypeId, Option<crate::air::ir::Align>),
+     speculative: bool,
      m: &mut Meter,
  ) -> Result<Access, Error> {
      let (targets, null, blob) = blob_roots(cx, ptr, value.is_some(), m)?;
 -    let align = align.map_or(1, |a| a.bytes());
 -    let proven = cx.memory.proven_align(cx.entry, ptr);
 -    let leaf = leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?;
-+    let leaf = if value.is_some_and(|v| pointer::is_pointer_int(cx, v)) {
-+        pointer::address_leaf(cx, ty, align)?
-+    } else {
-+        let align = align.map_or(1, |a| a.bytes());
-+        let proven = cx.memory.proven_align(cx.entry, ptr);
-+        leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?
-+    };
++    let leaf = pointer::word_leaf(cx, ptr, value.or(loaded), ty, align)?;
      access_with_leaf(cx, (ptr, value), leaf, targets, (null, blob, speculative))
  }
  
+@@ -2040,7 +2048,7 @@ fn select_coherent(
+         .layouts
+         .abi_align(ty)
+         .and_then(crate::air::ir::Align::from_bytes);
+-    let mut a = select_access(cx, (ptr, value), (ty, align), false, m)?;
++    let mut a = select_access(cx, (ptr, value), None, (ty, align), false, m)?;
+     a.coherence = Some(crate::lower::sync::memory_model::coherent_access(cx));
+     a.volatile = c.volatile;
+     Ok(match c.kind {
+@@ -2135,6 +2143,7 @@ pub fn select(
+         } if !is_ptr_ty(cx, inst.ty) => Ok(AccessStrategy::Load(select_access(
+             cx,
+             (*ptr, None),
++            Some(Value::Inst(at)),
+             (inst.ty, *align),
+             *speculative,
+             m,
+@@ -2155,6 +2164,7 @@ pub fn select(
+             Ok(AccessStrategy::Store(select_access(
+                 cx,
+                 (*ptr, Some(*val)),
++                None,
+                 (ty, *align),
+                 false,
+                 m,
 diff --git a/crates/metal2vulkan/src/lower/access/object.rs b/crates/metal2vulkan/src/lower/access/object.rs
 index c905105f96e02e353b8b368eee2cbdf66e653bd6..e93df70a39815e2e52f868280c1b5be6ab983150 100644
 --- a/crates/metal2vulkan/src/lower/access/object.rs
@@ -2748,23 +3161,25 @@ index c905105f96e02e353b8b368eee2cbdf66e653bd6..e93df70a39815e2e52f868280c1b5be6
          _ => None,
      }
 diff --git a/crates/metal2vulkan/src/lower/access/pointer.rs b/crates/metal2vulkan/src/lower/access/pointer.rs
-index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00d9139dfb 100644
+index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..4dbe1e604df1171cc5c6e8bf9299eb6858461406 100644
 --- a/crates/metal2vulkan/src/lower/access/pointer.rs
 +++ b/crates/metal2vulkan/src/lower/access/pointer.rs
-@@ -53,9 +53,10 @@
+@@ -52,10 +52,12 @@
+ 
  use std::borrow::Cow;
  
++use crate::air::intrinsics::LlvmIntrinsic;
  use crate::air::ir::{
 -    Align, CastOp, Const, Inst, InstId, InstKind, IntPredicate, Type, TypeId, Value, ValueId,
-+    Align, BinOp as AirBin, CastOp, Const, Inst, InstId, InstKind, IntPredicate, Type, TypeId,
-+    Value, ValueId,
++    Align, BinOp as AirBin, Callee, CastOp, Const, Inst, InstId, InstKind, IntPredicate, Type,
++    TypeId, Value, ValueId,
  };
 -use crate::budget::Meter;
 +use crate::budget::{tree_bytes, Meter};
  use crate::error::{AccessCause, Error, Feature, Unsupported};
  use crate::lower::arith::{Form, Held};
  use crate::lower::emit::{EmitCx, SlotMemo};
-@@ -421,17 +422,142 @@ fn static_escape(cx: &SelectCx<'_>, v: Value) -> Result<Option<Kind>, Error> {
+@@ -421,17 +423,170 @@ fn static_escape(cx: &SelectCx<'_>, v: Value) -> Result<Option<Kind>, Error> {
      })
  }
  
@@ -2777,20 +3192,31 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
 +    let cell_bits = &cx.families.access.cell_bits;
 +    let mut pointers = std::collections::BTreeSet::new();
 +    let mut shifts = std::collections::BTreeSet::new();
++    let word_memory = |ptr| {
++        matches!(cx.memory.repr(ptr), Some(Repr::BufPtr { .. }))
++            || matches!(local::home_of(cx, ptr), Some(Home::Arena(_)))
++    };
 +    for (id, inst) in cx.body.insts.iter() {
 +        m.tick(1)?;
-+        if let InstKind::Cast {
-+            op: CastOp::PtrToInt,
-+            v,
-+        } = inst.kind
-+        {
-+            if buffer_space(cx, v)
-+                && matches!(types.get(inst.ty), Some(Type::Int(64)))
-+                && !cell_bits.contains(&id)
-+            {
-+                m.charge(bytes)?;
-+                pointers.insert(id);
-+            }
++        if !matches!(types.get(inst.ty), Some(Type::Int(64))) {
++            continue;
++        }
++        let candidate = match inst.kind {
++            InstKind::Cast {
++                op: CastOp::PtrToInt,
++                v,
++            } => buffer_space(cx, v) && !cell_bits.contains(&id),
++            InstKind::Load {
++                ptr,
++                volatile: false,
++                atomic: None,
++                ..
++            } => word_memory(ptr) && !cx.families.access.cell_words.contains(&id),
++            _ => false,
++        };
++        if candidate {
++            m.charge(bytes)?;
++            pointers.insert(id);
 +        }
 +    }
 +    let shift_source = |inst: &Inst| match inst.kind {
@@ -2832,23 +3258,40 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
 +    }
 +    for (id, inst) in cx.body.insts.iter() {
 +        m.tick(1)?;
-+        let store = match inst.kind {
++        let transport = match &inst.kind {
 +            InstKind::Store {
 +                val,
 +                ptr,
 +                volatile: false,
 +                atomic: None,
 +                ..
-+            } if buffer_space(cx, ptr)
-+                || matches!(local::home_of(cx, ptr), Some(Home::Arena(_))) =>
++            } if word_memory(*ptr) => Some(*val),
++            InstKind::Call(call)
++                if matches!(
++                    call.callee,
++                    Callee::Llvm {
++                        op: LlvmIntrinsic::Memcpy { .. }
++                            | LlvmIntrinsic::Memmove { .. }
++                            | LlvmIntrinsic::Memset { .. },
++                        ..
++                    }
++                ) =>
 +            {
-+                Some((val, ptr))
++                call.args.get(2).copied()
 +            }
 +            _ => None,
 +        };
++        let mut operand = 0;
 +        if !truncates(inst) && !shifts.contains(&id) {
 +            inst.kind.for_each_value(|v| {
-+                if store.is_some_and(|(val, ptr)| v == val && v != ptr) {
++                let transport_slot = if matches!(inst.kind, InstKind::Call(_)) {
++                    2
++                } else {
++                    0
++                };
++                let keep = operand == transport_slot && transport == Some(v);
++                operand += 1;
++                if keep {
 +                    return;
 +                }
 +                if let Value::Inst(id) = v {
@@ -2911,7 +3354,34 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
          bytes: 8,
          path: if align.map_or(1, |a| a.bytes()) >= 4 {
              Path::Aligned
-@@ -509,6 +635,9 @@ pub fn select(
+@@ -441,6 +596,26 @@ fn address_leaf(cx: &SelectCx<'_>, ty: TypeId, align: Option<Align>) -> Result<L
+     })
+ }
+ 
++pub(super) fn word_leaf(
++    cx: &SelectCx<'_>,
++    ptr: Value,
++    value: Option<Value>,
++    ty: TypeId,
++    align: Option<Align>,
++) -> Result<Leaf, Error> {
++    let bytes = align.map_or(1, |a| a.bytes());
++    let proven = cx.memory.proven_align(cx.entry, ptr);
++    if value.is_some_and(|v| is_pointer_int(cx, v)) {
++        let mut leaf = address_leaf(cx, ty, align)?;
++        if bytes >= 8 && proven >= 8 {
++            leaf.path = Path::Vec2;
++        }
++        Ok(leaf)
++    } else {
++        crate::memory::leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, bytes, proven)
++    }
++}
++
+ /// A store of pointer `val` (taking the static form) through `ptr`: a leaf store of its
+ /// address through a static-root destination, at the address a wide one holds, or into an arena's
+ /// pointer cell (`dynamic::store_destination`). A destination in the blob, a typed object or a
+@@ -509,6 +684,9 @@ pub fn select(
                  Some(Type::Int(b @ 1..=64)) => *b,
                  _ => return Err(refuse(AccessCause::PointerInteger)),
              };
@@ -2921,7 +3391,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
              Ok(Some(PointerValue::ToInt {
                  of: address(cx, *v, &k, m)?,
                  bits,
-@@ -534,7 +663,7 @@ pub fn select(
+@@ -534,7 +712,7 @@ pub fn select(
  /// or `None` for another representation.
  pub fn null_value(fb: &mut FunctionBuilder<'_>, ty: &DemoteTy) -> BResult<Option<SValue>> {
      if *ty == DemoteTy::Address {
@@ -2930,7 +3400,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
      }
      // A fat pointer `(root, offset)`.
      let (width, len) = match ty {
-@@ -660,8 +789,7 @@ fn biased(cx: &EmitCx<'_>) -> bool {
+@@ -660,8 +838,7 @@ fn biased(cx: &EmitCx<'_>) -> bool {
  }
  
  /// Buffer slot `slot`'s `SlotGuestBase` word (a `uvec2`, low word first) as a `u64`.
@@ -2940,7 +3410,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
      let u64_ = fb.module().ty(SType::Int {
          width: 64,
          signed: false,
-@@ -675,7 +803,7 @@ fn slot_word(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, slot: SlotRef) -
+@@ -675,7 +852,7 @@ fn slot_word(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, slot: SlotRef) -
  /// the low word with the carry into the high word (`psb::add_slot_offset`). Made once, before the
  /// body ([`make_ahead`]). What a pointer compare, a converted or stored pointer, and an access
  /// from the word below it read.
@@ -2949,7 +3419,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
      cx: &mut EmitCx<'_>,
      fb: &mut FunctionBuilder<'_>,
      slot: SlotRef,
-@@ -685,7 +813,14 @@ pub(super) fn slot_address(
+@@ -685,7 +862,14 @@ pub(super) fn slot_address(
          return Ok(address);
      }
      let address = match biased(cx) {
@@ -2965,7 +3435,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
          true => {
              let base = direct_base(cx, fb, slot)?;
              let bias = k32(fb, super::SLOT_ADDRESS_BIAS as u32)?;
-@@ -696,7 +831,7 @@ pub(super) fn slot_address(
+@@ -696,7 +880,7 @@ pub(super) fn slot_address(
      Ok(address)
  }
  
@@ -2974,7 +3444,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
  /// in the open block, where every later block recalls them: `EmitCx::load_push_fields` makes them
  /// in the function's first block, before the body, so no application of a function the body
  /// repeats makes them inside itself.
-@@ -706,7 +841,7 @@ pub(crate) fn make_ahead(
+@@ -706,7 +890,7 @@ pub(crate) fn make_ahead(
      slot: SlotRef,
  ) -> BResult<()> {
      direct_base(cx, fb, slot)?;
@@ -2983,7 +3453,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
      Ok(())
  }
  
-@@ -764,7 +899,7 @@ fn window_start(cx: &mut EmitCx<'_>, slot: usize) -> BResult<(SlotRef, i64)> {
+@@ -764,7 +948,7 @@ fn window_start(cx: &mut EmitCx<'_>, slot: usize) -> BResult<(SlotRef, i64)> {
  /// The Metal address of `a` (a `u64`) in the open block.
  fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) -> BResult<SValue> {
      match a {
@@ -2992,7 +3462,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
          // A wide pointer is the address it holds.
          Addr::Wide(p) => cx.operand(fb, *p),
          Addr::Static(s) => {
-@@ -778,9 +913,9 @@ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) ->
+@@ -778,9 +962,9 @@ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) ->
              };
              for &(slot, r) in &s.targets {
                  let (slot, window) = window_start(cx, slot)?;
@@ -3004,7 +3474,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
                  acc = Some(match acc {
                      None => here,
                      Some(prev) => {
-@@ -834,11 +969,7 @@ fn truncated(fb: &mut FunctionBuilder<'_>, x: SValue, bits: u8) -> BResult<SValu
+@@ -834,11 +1018,7 @@ fn truncated(fb: &mut FunctionBuilder<'_>, x: SValue, bits: u8) -> BResult<SValu
          let m = k64(fb, (1u64 << bits) - 1)?;
          return fb.binary(BinOp::BitwiseAnd, x, m);
      }
@@ -3017,7 +3487,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00
      match bits {
          1 => {
              let one = k32(fb, 1)?;
-@@ -888,7 +1019,7 @@ pub fn emit(
+@@ -888,7 +1068,7 @@ pub fn emit(
          PointerValue::CompareAddresses { pred, a, b } => {
              let x = emit_address(cx, fb, a)?;
              let y = emit_address(cx, fb, b)?;
@@ -4871,6 +5341,47 @@ index 4314dcc6bed6b79a565ca628dc989f6cc9dd32eb..53c673e4978856fd8f1fcaa4f0df2548
              continue;
          }
          converts += 1;
+diff --git a/crates/metal2vulkan/src/tests/engine_access_size.rs b/crates/metal2vulkan/src/tests/engine_access_size.rs
+index 96734d161df354fb045aa095198ae6bbbb880c6a..104112d0405316c82c047d07f6efe341a1aad935 100644
+--- a/crates/metal2vulkan/src/tests/engine_access_size.rs
++++ b/crates/metal2vulkan/src/tests/engine_access_size.rs
+@@ -146,6 +146,9 @@ const SHAPES: &[Shape] = &[
+     },
+ ];
+ 
++// Word-pair addresses add explicit carry, scaling, and null-floor comparisons.
++const PAIR_BOUNDS: [u64; 9] = [50, 50, 50, 50, 50, 62, 19, 19, 18];
++
+ /// The kernel of `shape` making its access `n` times: its name and its text.
+ fn kernel(s: usize, shape: &Shape, n: u32) -> (String, String) {
+     let name = format!("shape{s}_{n}");
+@@ -256,19 +259,20 @@ fn a_device_access_of_whole_words_is_one_access() {
+     assert!(!profiles.is_empty());
+     for (k, (stem, p)) in profiles.iter().enumerate() {
+         let measured = measure(&bc, &names, stem, p);
+-        if k == 0 {
++        let pair = crate::lower::access::psb::pair_addresses(p);
++        if k == 0 || pair {
+             eprintln!("one access on {stem}: instructions, device-address accesses");
+             for (shape, (weight, accesses)) in SHAPES.iter().zip(&measured) {
+                 eprintln!("  {:<62} {weight:>4} {accesses:>2}", shape.name);
+             }
+         }
+-        for (shape, (weight, accesses)) in SHAPES.iter().zip(&measured) {
++        for (i, (shape, (weight, accesses))) in SHAPES.iter().zip(&measured).enumerate() {
+             assert_eq!(*accesses, shape.accesses, "{stem}: {}", shape.name);
++            let bound = if pair { PAIR_BOUNDS[i] } else { shape.bound };
+             assert!(
+-                *weight <= shape.bound,
+-                "{stem}: {} costs {weight} instructions, over {}",
+-                shape.name,
+-                shape.bound
++                *weight <= bound,
++                "{stem}: {} costs {weight} instructions, over {bound}",
++                shape.name
+             );
+         }
+     }
 diff --git a/crates/metal2vulkan/src/tests/engine_arith.rs b/crates/metal2vulkan/src/tests/engine_arith.rs
 index 9077f1e7c5e5115ac37ca690e18d78dd15d02a0f..5e3a3421edb58985ef8f1cac7120571c6f29d7d8 100644
 --- a/crates/metal2vulkan/src/tests/engine_arith.rs
