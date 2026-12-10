@@ -46,7 +46,7 @@ final class Gpu {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, "libgpuhost.so");
         if (!host.exists() || new File(home, "no-gpu").exists()) return Collections.emptyList();
-        File dir = new File(home, "gpu"), log = new File(home, "gpu-host.log");
+        File dir = new File(home, "gpu"), log = new File(home, GpuLogShare.HOST_LOG);
         new File(dir, "tmp").mkdirs();
         try {
             installBundle(c, new File(home, "root/System/Library/Extensions/reims-graphics.bundle"));
@@ -94,7 +94,7 @@ final class Gpu {
     static Probe probe(Context c) {
         File host = new File(c.getApplicationInfo().nativeLibraryDir, "libgpuhost.so");
         if (!host.exists()) return Probe.NO_HOST;
-        File dir = new File(Kernel.home(c), "gpu"), log = new File(Kernel.home(c), "gpu-probe.log");
+        File dir = new File(Kernel.home(c), "gpu"), log = new File(Kernel.home(c), GpuLogShare.PROBE_LOG);
         new File(dir, "tmp").mkdirs();
         log.delete();
         Process p = null;

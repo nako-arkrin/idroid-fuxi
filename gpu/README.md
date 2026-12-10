@@ -62,10 +62,12 @@ The stock Android 16 HyperOS reports for the [Chinese Xiaomi 13 (2211133C)](http
 and [global Xiaomi 13 (2211133G)](https://vulkan.gpuinfo.org/displayreport.php?id=45493)
 show Qualcomm driver 512.676.1 (Vulkan 1.3.128). It lacks `shaderInt64`,
 `shaderTessellationAndGeometryPointSize`, `shaderOutputLayer`, and
-`shaderOutputViewportIndex`. The three stage outputs are now enabled only when
-reported. The translator still requires `shaderInt64` for buffer addresses even
-when a Metal shader uses only 32-bit arithmetic. The app falls back to CPU rendering
-if the installed driver does not report `shaderInt64`.
+`shaderOutputViewportIndex`. Neither `shaderInt64` nor the three stage outputs are
+required at startup. Without `shaderInt64`, the buffer-backed draws and compute
+shader in `metaltri` use pairs of 32-bit address words. Pipelines that still
+need 64-bit shader integers are refused rather than running an incorrect shader.
+The generated indirect-command count, sample-copy, tessellation control, and
+mesh launcher shaders also have a word-pair address path.
 The [Adreno 740 report for driver 512.676.74](https://vulkan.gpuinfo.org/displayreport.php?id=45562)
 on another Xiaomi device shows the same gaps and matches the driver build reported
 by DevCheck on a Xiaomi 13 running HyperOS 3.0.2.0.
@@ -80,6 +82,19 @@ report those features but lack `VK_EXT_calibrated_timestamps`. That extension is
 longer required to render. Without it, timed command buffers do not report GPU start
 and end times on the host clock. The public reports do not verify descriptor set
 creation or rendering on the phone.
+
+If the setup GPU check cannot start the host, it says iOS will render on the
+CPU (slower). If the package does not include the host, it instead says the
+build has no GPU support. The logs live at `gpu-probe.log` and `gpu-host.log`
+under the app's private `Context.getFilesDir()`. Tap **Share GPU logs** on
+the setup Graphics screen, or long-press the iDroid launcher icon and choose
+**Share GPU logs** after setup. The Android share sheet attaches the available
+logs with read-only access. On a debuggable build, you can also collect them with:
+
+```sh
+adb exec-out run-as dev.idroid.panel cat files/gpu-probe.log
+adb exec-out run-as dev.idroid.panel cat files/gpu-host.log
+```
 
 ## In the app
 

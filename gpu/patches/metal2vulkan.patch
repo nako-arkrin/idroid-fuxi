@@ -1,5 +1,5 @@
 diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
-index 7b9b1ecea27c79324a0aedf2abc424d2f25a56a2..5b6d7fa6a931274e93567cde3a013e1eb1077a5f 100644
+index 7b9b1ecea27c79324a0aedf2abc424d2f25a56a2..97cfb4c02fde69e884186af84bc520ee65f40dc6 100644
 --- a/crates/metal2vulkan-runtime/README.md
 +++ b/crates/metal2vulkan-runtime/README.md
 @@ -5726,7 +5726,7 @@ cache is answered compile-required on both.
@@ -29,7 +29,15 @@ index 7b9b1ecea27c79324a0aedf2abc424d2f25a56a2..5b6d7fa6a931274e93567cde3a013e1e
  | `VK_EXT_line_rasterization` | device | lines drawn by Bresenham's rule, through `bresenhamLines` below; every venue's driver lists this name (RADV, ANV, lavapipe, NVIDIA's, KosmicKrisp, and the UHD 630's Windows driver, a Vulkan 1.3 device) |
  | `VK_KHR_shader_maximal_reconvergence` | device, where listed | SIMD groups that reconverge as Metal's do |
  | `VK_KHR_shader_subgroup_uniform_control_flow` | device, where listed | SIMD groups' reconvergence where maximal reconvergence is not offered |
-@@ -7219,10 +7219,7 @@ Presenting runs on the runtime's own device; nothing is exported or imported.
+@@ -7174,7 +7174,6 @@ Presenting runs on the runtime's own device; nothing is exported or imported.
+ | Feature | Structure | Used for |
+ |---|---|---|
+ | `bufferDeviceAddress` | `VkPhysicalDeviceVulkan12Features` | a buffer's `gpuAddress` is its device address, used directly by shaders |
+-| `shaderInt64` | `VkPhysicalDeviceFeatures` | 64-bit addresses in shaders |
+ | `runtimeDescriptorArray` | `VkPhysicalDeviceVulkan12Features` | one descriptor array per image class: sampled textures, read-write textures, samplers |
+ | `descriptorBindingPartiallyBound` | `VkPhysicalDeviceVulkan12Features` | array slots that hold nothing |
+ | `descriptorBindingUpdateUnusedWhilePending` | `VkPhysicalDeviceVulkan12Features` | writing a new slot while work that uses the array runs |
+@@ -7219,10 +7218,7 @@ Presenting runs on the runtime's own device; nothing is exported or imported.
  | `depthClamp` | `VkPhysicalDeviceFeatures` | the depth clip mode `Clamp` (`set_depth_clip_mode`), a pipeline's depth clamp, the device's own; Vulkan 1.4 and Roadmap 2022 require it |
  | `shaderClipDistance` | `VkPhysicalDeviceFeatures` | a vertex or post-tessellation vertex function's `[[clip_distance]]` |
  | `tessellationShader` | `VkPhysicalDeviceFeatures` | a post-tessellation vertex function's patches, drawn through the device's tessellator |
@@ -40,7 +48,7 @@ index 7b9b1ecea27c79324a0aedf2abc424d2f25a56a2..5b6d7fa6a931274e93567cde3a013e1e
  | `largePoints` | `VkPhysicalDeviceFeatures` | a draw of points at the `[[point_size]]` its vertex function writes, up to the device's `pointSizeRange`; without it a device draws only points of size 1.0; Vulkan 1.4 and Roadmap 2022 require it |
  | `dualSrcBlend` | `VkPhysicalDeviceFeatures` | a fragment function's second output for colour attachment 0 (`[[color(0), index(1)]]`) as the blend's second source (`Source1Color`, `Source1Alpha` and their complements) |
  | `sampleRateShading` | `VkPhysicalDeviceFeatures` | a fragment function that reads its `[[sample_id]]`, or an interpolant at a sample, run once per covered sample as Metal runs it; Vulkan 1.4 requires it |
-@@ -7241,6 +7238,17 @@ Presenting runs on the runtime's own device; nothing is exported or imported.
+@@ -7241,6 +7237,17 @@ Presenting runs on the runtime's own device; nothing is exported or imported.
  | `dynamicRendering` | `VkPhysicalDeviceVulkan13Features` | render passes |
  | `pipelineCreationCacheControl` | `VkPhysicalDeviceVulkan13Features` | a kernel past the stage bound created from its helper's cache data alone, never compiled in the process (Kernels past the stage bound); Vulkan 1.3 requires it |
  
@@ -58,6 +66,19 @@ index 7b9b1ecea27c79324a0aedf2abc424d2f25a56a2..5b6d7fa6a931274e93567cde3a013e1e
  ### Portability features
  
  A device that lists `VK_KHR_portability_subset` may offer less than Vulkan defines. The floor asks
+@@ -7482,10 +7489,11 @@ has.
+ |---|---|---|
+ | SIMD groups | `minSubgroupSize`, `maxSubgroupSize` and `requiredSubgroupSizeStages` (`VkPhysicalDeviceVulkan13Properties`); `subgroupSupportedStages` and `subgroupSupportedOperations` (`VkPhysicalDeviceVulkan11Properties`); `shaderMaximalReconvergence` (`VK_KHR_shader_maximal_reconvergence`) and `shaderSubgroupUniformControlFlow` (`VK_KHR_shader_subgroup_uniform_control_flow`) | the translator's choice of how a kernel's SIMD groups run (its tier), and their reconvergence mode: maximal where offered, else subgroup-uniform control flow where offered |
+ 
+-The other six are one feature each:
++The other choices are one feature each:
+ 
+ | Optional feature | Structure | Used for |
+ |---|---|---|
++| `shaderInt64` | `VkPhysicalDeviceFeatures` | 64-bit shader integers; ordinary buffer addresses use two 32-bit words without it |
+ | `shaderFloat16` | `VkPhysicalDeviceVulkan12Features` | `half` arithmetic in 16 bits, under the 16-bit float controls `shaderRoundingModeRTEFloat16` and `shaderSignedZeroInfNanPreserveFloat16` (`VkPhysicalDeviceVulkan12Properties`) with `shaderDenormPreserveFloat16` where offered; without it a half denormal may flush to zero (`PrecisionNote::DeviceHalfDenormals`) |
+ | `shaderStorageImageReadWithoutFormat` | `VkPhysicalDeviceFeatures` | reads of read-write textures of any format; where it is false, each format's `VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT` answers |
+ | `shaderBufferInt64Atomics` | `VkPhysicalDeviceVulkan12Features` | 64-bit atomics on buffers |
 diff --git a/crates/metal2vulkan-runtime/src/blit.rs b/crates/metal2vulkan-runtime/src/blit.rs
 index 7425666788532998c67a50129adf63e250d3d623..c287f94a1d5bbadfa23bb9c7487e2313e0752cd8 100644
 --- a/crates/metal2vulkan-runtime/src/blit.rs
@@ -195,10 +216,10 @@ index cc3ef217f452a6231bc22eb9ac84eece2722c4b7..64e43a403af4860b6cfc58b8de13d08e
      /// Err: what [`Pool::take`] returns; [`Limit::BlockLen`](crate::Limit::BlockLen) past the
 diff --git a/crates/metal2vulkan-runtime/src/driver_guard.rs b/crates/metal2vulkan-runtime/src/driver_guard.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8ade4557d1f1d95ffbc459c035163298f4abd55
+index 0000000000000000000000000000000000000000..a16148bc24947e20f7b54375596e922f30ff41d7
 --- /dev/null
 +++ b/crates/metal2vulkan-runtime/src/driver_guard.rs
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,176 @@
 +//! A driver's pipeline compile that faults, on Android: the vendor's shader compiler runs in this
 +//! process, and one shader it dereferences a null pointer over would end every consumer's device
 +//! with it. [`guarded`] runs a call into the driver so that a fault on its thread, inside the
@@ -211,8 +232,8 @@ index 0000000000000000000000000000000000000000..f8ade4557d1f1d95ffbc459c03516329
 +mod imp {
 +    use std::cell::UnsafeCell;
 +    use std::mem::MaybeUninit;
-+    use std::sync::Once;
 +    use std::sync::atomic::{AtomicI32, Ordering};
++    use std::sync::Once;
 +
 +    /// A thread inside a guarded call: its id (0 free, negative taken and not yet armed), the
 +    /// signal that ended its call, and where it goes back to.
@@ -284,8 +305,11 @@ index 0000000000000000000000000000000000000000..f8ade4557d1f1d95ffbc459c03516329
 +            {
 +                if before.sa_flags & libc::SA_SIGINFO != 0 {
 +                    // SAFETY: a handler of this signature, as its flags say.
-+                    let handler: extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void) =
-+                        unsafe { std::mem::transmute(before.sa_sigaction) };
++                    let handler: extern "C" fn(
++                        libc::c_int,
++                        *mut libc::siginfo_t,
++                        *mut libc::c_void,
++                    ) = unsafe { std::mem::transmute(before.sa_sigaction) };
 +                    handler(signal, info, context);
 +                } else {
 +                    // SAFETY: a handler of this signature, as its flags say.
@@ -455,7 +479,7 @@ index 066945f6a9e8d94b8bf63a2e3608f190c9acba74..b2b179eaa2bcff018fbca5111c4e7eb9
          if let Some(zeros) = zeros.filter(|_| !copies.is_empty()) {
              device.cmd_copy_buffer(command, zeros, buffer, &copies);
 diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
-index ce0d17137ac7e72d8f23b924c25fda476ecf8b31..be4fd4fac69892221df7d566eebe7c0b8becd552 100644
+index ce0d17137ac7e72d8f23b924c25fda476ecf8b31..0ffcae883af1dd67eebfe638020ca541abdda584 100644
 --- a/crates/metal2vulkan-runtime/src/floor.rs
 +++ b/crates/metal2vulkan-runtime/src/floor.rs
 @@ -25,17 +25,15 @@ pub const INSTANCE_EXTENSIONS: &[&CStr] = &[ash::khr::surface::NAME];
@@ -486,7 +510,15 @@ index ce0d17137ac7e72d8f23b924c25fda476ecf8b31..be4fd4fac69892221df7d566eebe7c0b
      ash::khr::shader_maximal_reconvergence::NAME,
      ash::khr::shader_subgroup_uniform_control_flow::NAME,
      ash::khr::shader_quad_control::NAME,
-@@ -673,19 +672,8 @@ pub(crate) const REQUIRED: &[Feature] = &[
+@@ -575,7 +574,6 @@ macro_rules! feature {
+ pub(crate) const REQUIRED: &[Feature] = &[
+     // A buffer's address is its device address, used directly by shaders.
+     feature!(vulkan12.buffer_device_address => BufferDeviceAddress),
+-    feature!(core.shader_int64 => ShaderInt64),
+     // One descriptor array per image class, indexed by a resource ID read at run time.
+     feature!(vulkan12.runtime_descriptor_array => RuntimeDescriptorArray),
+     feature!(vulkan12.descriptor_binding_partially_bound => DescriptorBindingPartiallyBound),
+@@ -673,19 +671,8 @@ pub(crate) const REQUIRED: &[Feature] = &[
      // device's tessellator: a synthesized control stage reads each patch's factors through their
      // address, and the function is the evaluation stage. A device without it is below the floor.
      feature!(core.tessellation_shader => TessellationShader),
@@ -507,6 +539,14 @@ index ce0d17137ac7e72d8f23b924c25fda476ecf8b31..be4fd4fac69892221df7d566eebe7c0b
      // A point drawn at the size its vertex function writes, up to the device's `pointSizeRange`:
      // without it a device draws only points of size 1.0. Vulkan 1.4 and Roadmap 2022 require it
      // of every device.
+@@ -769,6 +756,7 @@ pub(crate) const PORTABILITY_STATED: &[Feature] = &[
+ /// The features the runtime uses only where the device reports them. Each answer chooses one of
+ /// two forms; no other feature does.
+ pub(crate) const OPTIONAL: &[Feature] = &[
++    feature!(core.shader_int64 => ShaderInt64),
+     feature!(vulkan12.shader_float16 => ShaderFloat16),
+     feature!(core.shader_storage_image_read_without_format => ShaderStorageImageReadWithoutFormat),
+     feature!(vulkan12.shader_buffer_int64_atomics => ShaderBufferInt64Atomics),
 @@ -784,6 +772,14 @@ pub(crate) const OPTIONAL: &[Feature] = &[
      feature!(maintenance8.maintenance8 => Maintenance8),
  ];
@@ -705,7 +745,7 @@ index 66108619bb8535f99482214ce4087aab59bd03ca..4e6038dd23655a1837c1c361910655fb
      }
  
 diff --git a/crates/metal2vulkan-runtime/src/tests/floor.rs b/crates/metal2vulkan-runtime/src/tests/floor.rs
-index 945e7bf920e5e959858539e5310fac73acf213fc..fede3266ae46bc0dc9e0ed65c2eeaf4aef7c606b 100644
+index 945e7bf920e5e959858539e5310fac73acf213fc..783db792c22d88733de95285f79a12e0990b1061 100644
 --- a/crates/metal2vulkan-runtime/src/tests/floor.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/floor.rs
 @@ -12,7 +12,7 @@ use crate::floor::{
@@ -717,7 +757,15 @@ index 945e7bf920e5e959858539e5310fac73acf213fc..fede3266ae46bc0dc9e0ed65c2eeaf4a
  };
  use ash::vk;
  use std::collections::BTreeSet;
-@@ -484,7 +484,7 @@ fn each_missing_feature_is_named() {
+@@ -39,7 +39,6 @@ const DEVICE_LOCAL: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::DEVICE_LO
+ pub(super) fn at_the_floor() -> Queried {
+     let mut features = Features::default();
+     features.vulkan12.buffer_device_address = vk::TRUE;
+-    features.core.shader_int64 = vk::TRUE;
+     features.vulkan12.runtime_descriptor_array = vk::TRUE;
+     features.vulkan12.descriptor_binding_partially_bound = vk::TRUE;
+     features
+@@ -484,15 +483,11 @@ fn each_missing_feature_is_named() {
      const CORE: &str = "VkPhysicalDeviceFeatures";
      const ROBUSTNESS2: &str = "VkPhysicalDeviceRobustness2FeaturesEXT";
      type Clear = fn(&mut Features);
@@ -726,7 +774,15 @@ index 945e7bf920e5e959858539e5310fac73acf213fc..fede3266ae46bc0dc9e0ed65c2eeaf4a
          (
              |f| f.vulkan12.buffer_device_address = vk::FALSE,
              feature(V12, "bufferDeviceAddress"),
-@@ -750,22 +750,10 @@ fn each_missing_feature_is_named() {
+         ),
+-        (
+-            |f| f.core.shader_int64 = vk::FALSE,
+-            feature(CORE, "shaderInt64"),
+-        ),
+         (
+             |f| f.vulkan12.runtime_descriptor_array = vk::FALSE,
+             feature(V12, "runtimeDescriptorArray"),
+@@ -750,22 +745,10 @@ fn each_missing_feature_is_named() {
              |f| f.core.shader_clip_distance = vk::FALSE,
              feature(CORE, "shaderClipDistance"),
          ),
@@ -749,7 +805,7 @@ index 945e7bf920e5e959858539e5310fac73acf213fc..fede3266ae46bc0dc9e0ed65c2eeaf4a
          (
              |f| f.core.large_points = vk::FALSE,
              feature(CORE, "largePoints"),
-@@ -790,6 +778,21 @@ fn each_missing_feature_is_named() {
+@@ -790,6 +773,21 @@ fn each_missing_feature_is_named() {
      }
  }
  
@@ -771,32 +827,63 @@ index 945e7bf920e5e959858539e5310fac73acf213fc..fede3266ae46bc0dc9e0ed65c2eeaf4a
  #[test]
  fn each_low_limit_is_named() {
      type Lower = fn(&mut Queried);
-@@ -1311,7 +1314,6 @@ fn every_missing_item_is_named_at_once() {
+@@ -1299,7 +1297,6 @@ fn every_missing_item_is_named_at_once() {
+     let mut device = at_the_floor();
+     device.extensions.clear();
+     device.features.vulkan13.dynamic_rendering = vk::FALSE;
+-    device.features.core.shader_int64 = vk::FALSE;
+     device.limits.max_color_attachments = 4;
+     device.families[0].queue_flags = vk::QueueFlags::COMPUTE;
+     device.memory = memory(&[DEVICE_LOCAL, SHARED_MEMORY]);
+@@ -1311,9 +1308,7 @@ fn every_missing_item_is_named_at_once() {
          [
              Missing::Extension(ash::khr::swapchain::NAME),
              Missing::Extension(ash::ext::robustness2::NAME),
 -            Missing::Extension(ash::ext::calibrated_timestamps::NAME),
              Missing::Extension(ash::ext::line_rasterization::NAME),
-             feature("VkPhysicalDeviceFeatures", "shaderInt64"),
+-            feature("VkPhysicalDeviceFeatures", "shaderInt64"),
              feature("VkPhysicalDeviceVulkan13Features", "dynamicRendering"),
-@@ -1334,7 +1336,7 @@ fn every_missing_item_is_named_at_once() {
+             Missing::Limit {
+                 name: "maxColorAttachments",
+@@ -1334,7 +1329,7 @@ fn every_missing_item_is_named_at_once() {
      assert_eq!(
          below.to_string(),
          "the device is below the runtime's floor: it lacks VK_KHR_swapchain; \
 -         VK_EXT_robustness2; VK_EXT_calibrated_timestamps; VK_EXT_line_rasterization; VkPhysicalDeviceFeatures.shaderInt64; VkPhysicalDeviceVulkan13Features.dynamicRendering; \
-+         VK_EXT_robustness2; VK_EXT_line_rasterization; VkPhysicalDeviceFeatures.shaderInt64; VkPhysicalDeviceVulkan13Features.dynamicRendering; \
++         VK_EXT_robustness2; VK_EXT_line_rasterization; VkPhysicalDeviceVulkan13Features.dynamicRendering; \
           maxColorAttachments 4, below 8; a queue family with graphics and compute; a memory \
           type with VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | \
           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT for buffers (the device offers buffers: type 0 \
-@@ -2190,6 +2192,7 @@ fn the_readme_states_the_floor() {
+@@ -2022,7 +2017,8 @@ fn a_set_layout_the_device_does_not_support_is_named() {
+ #[test]
+ fn the_optional_features_decide_the_capabilities() {
+     type Set = fn(&mut Features);
+-    let cases: [(Set, &str); 8] = [
++    let cases: [(Set, &str); 9] = [
++        (|f| f.core.shader_int64 = vk::TRUE, "int64"),
+         (|f| f.vulkan12.shader_float16 = vk::TRUE, "float16"),
+         (
+             |f| f.core.shader_storage_image_read_without_format = vk::TRUE,
+@@ -2063,6 +2059,7 @@ fn the_optional_features_decide_the_capabilities() {
+         set(&mut device.features);
+         let capabilities = decide(&device).unwrap_or_else(|below| panic!("{below}"));
+         let answers = [
++            ("int64", holds(&capabilities.features, &OPTIONAL[0])),
+             ("float16", capabilities.float16),
+             (
+                 "storage_read_without_format",
+@@ -2190,6 +2187,10 @@ fn the_readme_states_the_floor() {
      for (header, features) in [
          (["Feature", "Structure", "Used for"], REQUIRED),
          (["Optional feature", "Structure", "Used for"], OPTIONAL),
-+        (["Stage-output feature", "Structure", "Used for"], STAGE_OUTPUTS),
++        (
++            ["Stage-output feature", "Structure", "Used for"],
++            STAGE_OUTPUTS,
++        ),
          (
              ["Portability feature", "Structure", "Used for"],
              PORTABILITY,
-@@ -2643,11 +2646,20 @@ fn a_device_with_no_cached_coherent_type_opens_where_the_floor_chooses_its_types
+@@ -2643,11 +2644,22 @@ fn a_device_with_no_cached_coherent_type_opens_where_the_floor_chooses_its_types
      });
  }
  
@@ -815,12 +902,14 @@ index 945e7bf920e5e959858539e5310fac73acf213fc..fede3266ae46bc0dc9e0ed65c2eeaf4a
  #[test]
  fn a_device_that_does_not_calibrate_the_host_clock_is_below_the_floor() {
      let mut device = at_the_floor();
-+    device.extensions.push(ash::ext::calibrated_timestamps::NAME.to_owned());
++    device
++        .extensions
++        .push(ash::ext::calibrated_timestamps::NAME.to_owned());
      device.time_domains = vec![vk::TimeDomainKHR::DEVICE];
      let host = crate::floor::time_domain_name(crate::HOST_DOMAIN);
      let missing = only_missing(&device);
 diff --git a/crates/metal2vulkan-runtime/src/tests/layered.rs b/crates/metal2vulkan-runtime/src/tests/layered.rs
-index 2e8f4b06c2a717b58c5c463f6eb7d078fa1808b9..d0d210ea6e126ca7fbd035bc9d3fc2403fa3ff3b 100644
+index 2e8f4b06c2a717b58c5c463f6eb7d078fa1808b9..c3262b0237bade0d152636aa5bcb956185b66fa8 100644
 --- a/crates/metal2vulkan-runtime/src/tests/layered.rs
 +++ b/crates/metal2vulkan-runtime/src/tests/layered.rs
 @@ -1,5 +1,5 @@
@@ -852,7 +941,7 @@ index 2e8f4b06c2a717b58c5c463f6eb7d078fa1808b9..d0d210ea6e126ca7fbd035bc9d3fc240
          let Some(layered) = library(&engine_dir().join("rt6_layered.ll")) else {
              return;
          };
-@@ -324,33 +325,44 @@ mod on_device {
+@@ -324,33 +325,50 @@ mod on_device {
          // and the test expects the warning once for each such pass.
          let instance = crate::tests::validation::instance(&[]);
          let mut warned = 0;
@@ -879,7 +968,10 @@ index 2e8f4b06c2a717b58c5c463f6eb7d078fa1808b9..d0d210ea6e126ca7fbd035bc9d3fc240
 -            .unwrap_or_else(|error| panic!("{name}: rt6_layered: {error}"));
 +            );
 +            if !enabled.contains(&VkFeature::ShaderOutputLayer) {
-+                assert!(refuses(layered_state), "{name}: expected a layer output refusal");
++                assert!(
++                    refuses(layered_state),
++                    "{name}: expected a layer output refusal"
++                );
 +                return;
 +            }
 +            if !core.feedback_loop {
@@ -902,7 +994,10 @@ index 2e8f4b06c2a717b58c5c463f6eb7d078fa1808b9..d0d210ea6e126ca7fbd035bc9d3fc240
 -            .unwrap_or_else(|error| panic!("{name}: rt6_per_primitive: {error}"));
 +            );
 +            if !enabled.contains(&VkFeature::ShaderOutputViewportIndex) {
-+                assert!(refuses(per_primitive_state), "{name}: expected a viewport output refusal");
++                assert!(
++                    refuses(per_primitive_state),
++                    "{name}: expected a viewport output refusal"
++                );
 +                return;
 +            }
 +            let per_primitive_state = per_primitive_state
@@ -984,10 +1079,10 @@ index b2841d6d4ac3aaa08d4a1d5b0697ab89fc1b9d88..24a1e2b9e9bca96fdeafc530a8693a32
          let (values, _) = read.ok()?;
          let host = host_nanos(values[1])?;
 diff --git a/crates/metal2vulkan-validation/profiles/runtime-floor.json b/crates/metal2vulkan-validation/profiles/runtime-floor.json
-index 0fbcc07c063a70c43c4e64fd9a0e6a5a28fcd0bc..21ab71204ad7e98b262ce07c2a272bdb740af2c6 100644
+index 0fbcc07c063a70c43c4e64fd9a0e6a5a28fcd0bc..8e082421fa442670fd2f996c3610176eb15208eb 100644
 --- a/crates/metal2vulkan-validation/profiles/runtime-floor.json
 +++ b/crates/metal2vulkan-validation/profiles/runtime-floor.json
-@@ -1121,7 +1121,6 @@
+@@ -1121,12 +1121,10 @@
        "extensions": {
          "VK_KHR_swapchain": 1,
          "VK_EXT_robustness2": 1,
@@ -995,7 +1090,12 @@ index 0fbcc07c063a70c43c4e64fd9a0e6a5a28fcd0bc..21ab71204ad7e98b262ce07c2a272bdb
          "VK_EXT_line_rasterization": 1
        },
        "features": {
-@@ -1144,7 +1143,6 @@
+         "VkPhysicalDeviceFeatures": {
+-          "shaderInt64": true,
+           "shaderSampledImageArrayDynamicIndexing": true,
+           "shaderStorageImageArrayDynamicIndexing": true,
+           "shaderStorageImageWriteWithoutFormat": true,
+@@ -1144,7 +1142,6 @@
            "depthClamp": true,
            "shaderClipDistance": true,
            "tessellationShader": true,
@@ -1003,7 +1103,7 @@ index 0fbcc07c063a70c43c4e64fd9a0e6a5a28fcd0bc..21ab71204ad7e98b262ce07c2a272bdb
            "largePoints": true,
            "dualSrcBlend": true,
            "sampleRateShading": true,
-@@ -1181,9 +1179,7 @@
+@@ -1181,9 +1178,7 @@
            "vulkanMemoryModelDeviceScope": true,
            "shaderSubgroupExtendedTypes": true,
            "timelineSemaphore": true,
@@ -1014,11 +1114,3704 @@ index 0fbcc07c063a70c43c4e64fd9a0e6a5a28fcd0bc..21ab71204ad7e98b262ce07c2a272bdb
          },
          "VkPhysicalDeviceVulkan13Features": {
            "subgroupSizeControl": true,
+diff --git a/crates/metal2vulkan/src/bind/replay.rs b/crates/metal2vulkan/src/bind/replay.rs
+index 567af8b74ef300044b135ca597bc73a5a452e81c..0ebdf05fe2e71c014e35b1631b74535d1f11ad3b 100644
+--- a/crates/metal2vulkan/src/bind/replay.rs
++++ b/crates/metal2vulkan/src/bind/replay.rs
+@@ -3,11 +3,11 @@
+ //! (`merged::DRAW_INDEX_ENTRY_BYTES`), and the SPIR-V helpers its reads are built from, reaching memory
+ //! by device address (`bufferDeviceAddress`, `shaderInt64`).
+ 
+-use crate::memory::roots;
++use crate::lower::access::psb;
+ use crate::spirv::builder::FunctionBuilder;
+ use crate::spirv::error::BResult;
+ use crate::spirv::ids::{TypeId, Value};
+-use crate::spirv::ir::{BinOp, ConvOp, MemAccess};
++use crate::spirv::ir::MemAccess;
+ 
+ mod merged;
+ pub(crate) use merged::{merged_fragment_table, merged_vertex, MergedVertex};
+@@ -18,7 +18,7 @@ pub(crate) use merged::{merged_fragment_table, merged_vertex, MergedVertex};
+ #[derive(Clone, Copy)]
+ struct Types {
+     u32_: TypeId,
+-    u64_: TypeId,
++    address: TypeId,
+ }
+ 
+ fn k32(fb: &mut FunctionBuilder<'_>, v: u32) -> BResult<Value> {
+@@ -26,17 +26,12 @@ fn k32(fb: &mut FunctionBuilder<'_>, v: u32) -> BResult<Value> {
+     fb.module().const_value(c)
+ }
+ 
+-fn k64(fb: &mut FunctionBuilder<'_>, v: u64) -> BResult<Value> {
+-    roots::k64(fb, v)
+-}
+-
+ /// `base + offset` (`u64`s).
+ fn at(fb: &mut FunctionBuilder<'_>, base: Value, offset: u64) -> BResult<Value> {
+     if offset == 0 {
+         return Ok(base);
+     }
+-    let d = k64(fb, offset)?;
+-    fb.binary(BinOp::IAdd, base, d)
++    psb::add_constant(fb, base, offset as u32)
+ }
+ 
+ fn aligned(n: u32) -> MemAccess {
+@@ -54,15 +49,10 @@ fn load32(fb: &mut FunctionBuilder<'_>, t: Types, addr: Value) -> BResult<Value>
+ 
+ /// The `u64` at device address `addr` (8-aligned).
+ fn load64(fb: &mut FunctionBuilder<'_>, t: Types, addr: Value) -> BResult<Value> {
+-    let p = fb.device_place(addr, t.u64_)?;
++    let p = fb.device_place(addr, t.address)?;
+     fb.load(p, aligned(8))
+ }
+ 
+-/// `x` (a `u32`) as a `u64`.
+-fn wide(fb: &mut FunctionBuilder<'_>, t: Types, x: Value) -> BResult<Value> {
+-    fb.convert(ConvOp::UConvert, x, t.u64_)
+-}
+-
+ /// A `u32` function variable initialized to `init`: its pointer.
+ fn counter(fb: &mut FunctionBuilder<'_>, t: Types, init: u32) -> BResult<Value> {
+     let c = fb.u32_const(init)?;
+diff --git a/crates/metal2vulkan/src/bind/replay/merged.rs b/crates/metal2vulkan/src/bind/replay/merged.rs
+index 7ece52769692dc8933f173f8c90018491337450b..61207b42c699415b04180712325c2113ed8fd5d1 100644
+--- a/crates/metal2vulkan/src/bind/replay/merged.rs
++++ b/crates/metal2vulkan/src/bind/replay/merged.rs
+@@ -41,7 +41,8 @@
+ //! - **The header** (its words below) is at the variants' `MergedDrawAddress` push field (the
+ //!   vertex function's, and the fragment function's where it reads a command's buffers).
+ 
+-use super::{at, counter, k32, k64, load32, load64, wide, Types};
++use super::{at, counter, k32, load32, load64, Types};
++use crate::lower::access::psb;
+ use crate::spirv::builder::constructs::{ArmEnd, ArmFn, LoopFn, LoopSpec};
+ use crate::spirv::builder::FunctionBuilder;
+ use crate::spirv::error::BResult;
+@@ -115,32 +116,26 @@ pub(crate) fn merged_vertex(
+         width: 32,
+         signed: false,
+     })?;
+-    let u64_ = fb.module().ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+-    let t = Types { u32_, u64_ };
++    let address = fb.value_ty(header)?;
++    let t = Types { u32_, address };
+     let word = |fb: &mut FunctionBuilder<'_>, offset: u64| -> BResult<Value> {
+         let a = at(fb, header, offset)?;
+         load32(fb, t, a)
+     };
+     let section = |fb: &mut FunctionBuilder<'_>, offset: u64| -> BResult<Value> {
+         let rel = word(fb, offset)?;
+-        let rel = wide(fb, t, rel)?;
+-        fb.binary(BinOp::IAdd, header, rel)
++        psb::add_u32(fb, header, rel)
+     };
+     let chunk = word(fb, H_CHUNK)?;
+-    let chunk = wide(fb, t, chunk)?;
+     let chunks = word(fb, H_CHUNKS)?;
+     let rest_first = k32(fb, MERGED_REST_FIRST)?;
+     let second = fb.binary(BinOp::UGreaterThanEqual, vertex_index, rest_first)?;
+     let rest_vertex = fb.binary(BinOp::ISub, vertex_index, rest_first)?;
+     let instance = fb.select(second, chunks, instance_index)?;
+     let vertex = fb.select(second, rest_vertex, vertex_index)?;
+-    let instance = wide(fb, t, instance)?;
+-    let vertex = wide(fb, t, vertex)?;
+-    let corner = fb.binary(BinOp::IMul, instance, chunk)?;
+-    let corner = fb.binary(BinOp::IAdd, corner, vertex)?;
++    let zero = psb::address_const(fb, 0)?;
++    let corner = psb::add_product(fb, zero, instance, chunk)?;
++    let corner = psb::add_u32(fb, corner, vertex)?;
+ 
+     // The last command whose first corner is at or below the corner: `lo` over `len` commands,
+     // halved until one is left.
+@@ -152,10 +147,8 @@ pub(crate) fn merged_vertex(
+     fb.store(lo, zero, MemAccess::default())?;
+     fb.store(len, count, MemAccess::default())?;
+     let first_of = move |fb: &mut FunctionBuilder<'_>, c: Value| -> BResult<Value> {
+-        let c64 = wide(fb, t, c)?;
+-        let eight = k64(fb, 8)?;
+-        let rel = fb.binary(BinOp::IMul, c64, eight)?;
+-        let a = fb.binary(BinOp::IAdd, prefix, rel)?;
++        let eight = k32(fb, 8)?;
++        let a = psb::add_product(fb, prefix, c, eight)?;
+         load64(fb, t, a)
+     };
+     let searched: LoopFn<'_, ()> = Box::new(move |fb, ctx, lc| {
+@@ -172,7 +165,7 @@ pub(crate) fn merged_vertex(
+         let low = fb.load(lo, MemAccess::default())?;
+         let mid = fb.binary(BinOp::IAdd, low, half)?;
+         let at_mid = first_of(fb, mid)?;
+-        let inside = fb.binary(BinOp::ULessThanEqual, at_mid, corner)?;
++        let inside = psb::address_cmp(fb, BinOp::ULessThanEqual, at_mid, corner)?;
+         let low = fb.select(inside, mid, low)?;
+         fb.store(lo, low, MemAccess::default())?;
+         let l = fb.binary(BinOp::ISub, l, half)?;
+@@ -181,14 +174,12 @@ pub(crate) fn merged_vertex(
+     fb.loop_(&mut (), LoopSpec::default(), searched)?;
+     let command = fb.load(lo, MemAccess::default())?;
+     let first = first_of(fb, command)?;
+-    let within = fb.binary(BinOp::ISub, corner, first)?;
++    let within = psb::address_sub(fb, corner, first)?;
+ 
+     // The command's draw: its whole primitives' vertices per instance.
+     let arguments = section(fb, H_ARGUMENTS_AT)?;
+-    let command64 = wide(fb, t, command)?;
+-    let bytes = k64(fb, DRAW_ARGUMENT_BYTES)?;
+-    let rel = fb.binary(BinOp::IMul, command64, bytes)?;
+-    let args = fb.binary(BinOp::IAdd, arguments, rel)?;
++    let bytes = k32(fb, DRAW_ARGUMENT_BYTES as u32)?;
++    let args = psb::add_product(fb, arguments, command, bytes)?;
+     let vertices = load32(fb, t, args)?;
+     let start_at = at(fb, args, 8)?;
+     let vertex_start = load32(fb, t, start_at)?;
+@@ -196,24 +187,17 @@ pub(crate) fn merged_vertex(
+     let base_instance = load32(fb, t, base_at)?;
+     let corners = word(fb, H_CORNERS)?;
+     let per_instance = whole_vertices(fb, vertices, corners)?;
+-    let per_instance = wide(fb, t, per_instance)?;
+-    let instance = fb.binary(BinOp::UDiv, within, per_instance)?;
+-    let vertex = fb.binary(BinOp::UMod, within, per_instance)?;
+-    let instance = fb.convert(ConvOp::UConvert, instance, u32_)?;
+-    let vertex = fb.convert(ConvOp::UConvert, vertex, u32_)?;
++    let (instance, vertex) = corner_in_command(fb, t, within, per_instance)?;
+     let tables = section(fb, H_TABLES_AT)?;
+     let stride = word(fb, H_TABLE_STRIDE)?;
+-    let stride = wide(fb, t, stride)?;
+-    let rel = fb.binary(BinOp::IMul, command64, stride)?;
+-    let table = fb.binary(BinOp::IAdd, tables, rel)?;
++    let table = psb::add_product(fb, tables, command, stride)?;
+ 
+     // The command's indices: an indexed command's vertex is the index at the vertex's position
+     // plus its base vertex, the first vertex of its arguments; a position past its whole indices
+     // reads 0. A `u16` index is read from the aligned word that holds it.
+     let indices = section(fb, H_INDICES_AT)?;
+-    let entry_bytes = k64(fb, DRAW_INDEX_ENTRY_BYTES)?;
+-    let rel = fb.binary(BinOp::IMul, command64, entry_bytes)?;
+-    let entry = fb.binary(BinOp::IAdd, indices, rel)?;
++    let entry_bytes = k32(fb, DRAW_INDEX_ENTRY_BYTES as u32)?;
++    let entry = psb::add_product(fb, indices, command, entry_bytes)?;
+     let address = load64(fb, t, entry)?;
+     let limit_at = at(fb, entry, 8)?;
+     let limit = load32(fb, t, limit_at)?;
+@@ -225,16 +209,9 @@ pub(crate) fn merged_vertex(
+     let reads = fb.binary(BinOp::LogicalAnd, indexed, inside)?;
+     let raw = counter(fb, t, 0)?;
+     let read: ArmFn<'_, ()> = Box::new(move |fb, _| {
+-        let vertex64 = wide(fb, t, vertex)?;
+-        let size64 = wide(fb, t, size)?;
+-        let rel = fb.binary(BinOp::IMul, vertex64, size64)?;
+-        let byte = fb.binary(BinOp::IAdd, address, rel)?;
+-        let low = k64(fb, !3)?;
+-        let word_at = fb.binary(BinOp::BitwiseAnd, byte, low)?;
++        let byte = psb::add_product(fb, address, vertex, size)?;
++        let (word_at, within) = psb::split_word(fb, byte)?;
+         let w = load32(fb, t, word_at)?;
+-        let three = k64(fb, 3)?;
+-        let within = fb.binary(BinOp::BitwiseAnd, byte, three)?;
+-        let within = fb.convert(ConvOp::UConvert, within, u32_)?;
+         let eight = k32(fb, 8)?;
+         let shift = fb.binary(BinOp::IMul, within, eight)?;
+         let w = fb.binary(BinOp::ShiftRightLogical, w, shift)?;
+@@ -259,6 +236,64 @@ pub(crate) fn merged_vertex(
+     })
+ }
+ 
++fn corner_in_command(
++    fb: &mut FunctionBuilder<'_>,
++    t: Types,
++    within: Value,
++    per_instance: Value,
++) -> BResult<(Value, Value)> {
++    if !psb::is_pair(fb, within)? {
++        let divisor = fb.convert(ConvOp::UConvert, per_instance, t.address)?;
++        let instance = fb.binary(BinOp::UDiv, within, divisor)?;
++        let vertex = fb.binary(BinOp::UMod, within, divisor)?;
++        return Ok((
++            fb.convert(ConvOp::UConvert, instance, t.u32_)?,
++            fb.convert(ConvOp::UConvert, vertex, t.u32_)?,
++        ));
++    }
++    // The corner is within this command, so the quotient is below its u32 instance count.
++    let psb::Pair { lo, hi } = psb::split(fb, within)?;
++    let remaining = counter(fb, t, 32)?;
++    let quotient = counter(fb, t, 0)?;
++    let remainder = counter(fb, t, 0)?;
++    fb.store(remainder, hi, MemAccess::default())?;
++    let divide: LoopFn<'_, ()> = Box::new(move |fb, ctx, lc| {
++        let n = fb.load(remaining, MemAccess::default())?;
++        let zero = k32(fb, 0)?;
++        let done = fb.binary(BinOp::IEqual, n, zero)?;
++        let exit: ArmFn<'_, ()> = Box::new(move |fb, _| {
++            lc.break_(fb)?;
++            Ok(ArmEnd::Exits)
++        });
++        fb.if_(ctx, done, exit, None)?;
++        let one = k32(fb, 1)?;
++        let shift = fb.binary(BinOp::ISub, n, one)?;
++        fb.store(remaining, shift, MemAccess::default())?;
++        let r = fb.load(remainder, MemAccess::default())?;
++        let top = k32(fb, 1 << 31)?;
++        let overflow = fb.binary(BinOp::UGreaterThanEqual, r, top)?;
++        let bit = fb.binary(BinOp::ShiftRightLogical, lo, shift)?;
++        let bit = fb.binary(BinOp::BitwiseAnd, bit, one)?;
++        let r = fb.binary(BinOp::ShiftLeftLogical, r, one)?;
++        let r = fb.binary(BinOp::BitwiseOr, r, bit)?;
++        let enough = fb.binary(BinOp::UGreaterThanEqual, r, per_instance)?;
++        let subtract = fb.binary(BinOp::LogicalOr, overflow, enough)?;
++        let reduced = fb.binary(BinOp::ISub, r, per_instance)?;
++        let r = fb.select(subtract, reduced, r)?;
++        fb.store(remainder, r, MemAccess::default())?;
++        let q = fb.load(quotient, MemAccess::default())?;
++        let q = fb.binary(BinOp::ShiftLeftLogical, q, one)?;
++        let bit = fb.select(subtract, one, zero)?;
++        let q = fb.binary(BinOp::BitwiseOr, q, bit)?;
++        fb.store(quotient, q, MemAccess::default())
++    });
++    fb.loop_(&mut (), LoopSpec::default(), divide)?;
++    Ok((
++        fb.load(quotient, MemAccess::default())?,
++        fb.load(remainder, MemAccess::default())?,
++    ))
++}
++
+ /// The device address of the fragment slot table of the command whose index is `command` (a
+ /// `u32`, the fragment variant's flat `IoRole::MergedCommand` input), from the header at `header`
+ /// (`u64`), in the open block (the module docs).
+@@ -271,24 +306,16 @@ pub(crate) fn merged_fragment_table(
+         width: 32,
+         signed: false,
+     })?;
+-    let u64_ = fb.module().ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+-    let t = Types { u32_, u64_ };
++    let address = fb.value_ty(header)?;
++    let t = Types { u32_, address };
+     let word = |fb: &mut FunctionBuilder<'_>, offset: u64| -> BResult<Value> {
+         let a = at(fb, header, offset)?;
+         load32(fb, t, a)
+     };
+     let tables = word(fb, H_TABLES_AT)?;
+-    let tables = wide(fb, t, tables)?;
+-    let tables = fb.binary(BinOp::IAdd, header, tables)?;
++    let tables = psb::add_u32(fb, header, tables)?;
+     let stride = word(fb, H_TABLE_STRIDE)?;
+-    let stride = wide(fb, t, stride)?;
+-    let command = wide(fb, t, command)?;
+-    let rel = fb.binary(BinOp::IMul, command, stride)?;
+-    let table = fb.binary(BinOp::IAdd, tables, rel)?;
++    let table = psb::add_product(fb, tables, command, stride)?;
+     let fragment = word(fb, H_FRAGMENT_TABLE)?;
+-    let fragment = wide(fb, t, fragment)?;
+-    fb.binary(BinOp::IAdd, table, fragment)
++    psb::add_u32(fb, table, fragment)
+ }
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index d7e51033c8ddd41330ad71dea4641ce2750312bc..0b1a25faf37a93119c138235507385a076be5486 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -60,7 +60,7 @@ mod tests;
+ /// unchanged version, and its bless records the version. Independent of the crate's version and of
+ /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
+ /// history.
+-pub const SEMANTICS_VERSION: u32 = 2423;
++pub const SEMANTICS_VERSION: u32 = 2424;
+ 
+ /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
+ /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another
+diff --git a/crates/metal2vulkan/src/device/derive.rs b/crates/metal2vulkan/src/device/derive.rs
+index 2b22c5588359ff08b3b340b49f9c3e3bba622673..4dc4effdcb8606ae7fd1826d8e26050a846f160f 100644
+--- a/crates/metal2vulkan/src/device/derive.rs
++++ b/crates/metal2vulkan/src/device/derive.rs
+@@ -136,13 +136,14 @@ impl Device {
+     }
+ }
+ 
+-/// The identity domains need device addresses and 64-bit integers: a pointer is a 64-bit device
+-/// address.
++/// The identity domains need 64-bit device addresses, not necessarily 64-bit shader integers.
+ fn identity_domains(desc: &DeviceDescription) -> Result<(), Error> {
+-    let needs = [VkFeature::BufferDeviceAddress, VkFeature::ShaderInt64];
+-    if !needs.iter().all(|&f| desc.has(f)) {
+-        let all = needs.iter().map(|&f| Capability::Feature(f)).collect();
+-        return Err(Unsupported::needs_any_of(Feature::IdentityDomains, vec![all]).into());
++    if !desc.has(VkFeature::BufferDeviceAddress) {
++        return Err(Unsupported::needs(
++            Feature::IdentityDomains,
++            Capability::Feature(VkFeature::BufferDeviceAddress),
++        )
++        .into());
+     }
+     Ok(())
+ }
+diff --git a/crates/metal2vulkan/src/device/tests/description.rs b/crates/metal2vulkan/src/device/tests/description.rs
+index 78e2c979725a47d4699d69cc76b6f2a421c259aa..9133ecc3bf8bef530f5fde5397dab4c546805866 100644
+--- a/crates/metal2vulkan/src/device/tests/description.rs
++++ b/crates/metal2vulkan/src/device/tests/description.rs
+@@ -98,8 +98,8 @@ fn device_reports_carry_identity_and_formats() {
+ }
+ 
+ /// `runtime-floor` is Vulkan 1.3 core and what the runtime requires of every device: the floor's
+-/// features (64-bit and narrow integers, narrow storage access, device addresses, writes without a
+-/// format) and none it leaves optional (reads without a format, 64-bit floats), and the Vulkan 1.2
++/// features (narrow integers, narrow storage access, device addresses, writes without a
++/// format) and none it leaves optional (reads without a format, 64-bit integers and floats), and the Vulkan 1.2
+ /// Required Format Support tables' entries for the features it requires.
+ #[test]
+ fn runtime_floor_is_vulkan_1_3_core_and_the_runtime_s_floor() {
+@@ -108,7 +108,6 @@ fn runtime_floor_is_vulkan_1_3_core_and_the_runtime_s_floor() {
+     for f in [
+         VkFeature::UniformBufferStandardLayout,
+         VkFeature::ShaderInt16,
+-        VkFeature::ShaderInt64,
+         VkFeature::BufferDeviceAddress,
+         VkFeature::VertexPipelineStoresAndAtomics,
+         VkFeature::FragmentStoresAndAtomics,
+@@ -120,6 +119,7 @@ fn runtime_floor_is_vulkan_1_3_core_and_the_runtime_s_floor() {
+         assert!(d.has(f), "{f:?}");
+     }
+     for f in [
++        VkFeature::ShaderInt64,
+         VkFeature::ShaderStorageImageReadWithoutFormat,
+         VkFeature::ShaderFloat64,
+     ] {
+diff --git a/crates/metal2vulkan/src/device/tests/profile.rs b/crates/metal2vulkan/src/device/tests/profile.rs
+index aa6f843b660ada372007f60ca9554ae2167ee0bf..7ee6e23b76f2e0102c3bfdc7e8629b7ff354874f 100644
+--- a/crates/metal2vulkan/src/device/tests/profile.rs
++++ b/crates/metal2vulkan/src/device/tests/profile.rs
+@@ -232,25 +232,19 @@ fn below_1_2_is_refused() {
+     }
+ }
+ 
+-/// The identity domains need `bufferDeviceAddress` and `shaderInt64`: a device without either,
+-/// below the runtime's floor, which requires both, is refused at `Device::from_queries`:
+-/// `Unsupported{IdentityDomains}` naming both. What they lower is `tests::engine_identity`'s.
+ #[test]
+-fn the_identity_domains_need_addresses_and_64_bit_integers() {
+-    let both = [VkFeature::BufferDeviceAddress, VkFeature::ShaderInt64];
+-    let both = both.map(Capability::Feature).to_vec();
+-    for without in [
+-        &[VkFeature::BufferDeviceAddress, VkFeature::ShaderInt64][..],
+-        &[VkFeature::BufferDeviceAddress],
+-        &[VkFeature::ShaderInt64],
+-    ] {
+-        match Device::from_queries(floor_without(without)) {
+-            Err(Error::Unsupported(u)) => {
+-                assert_eq!(u.feature, Feature::IdentityDomains, "{without:?}");
+-                assert_eq!(u.needs, Needs::AnyOf(vec![both.clone()]), "{without:?}");
+-            }
+-            other => panic!("{without:?}: {:?}", other.map(|_| ())),
++fn the_identity_domains_need_addresses_but_not_64_bit_integers() {
++    let address = VkFeature::BufferDeviceAddress;
++    assert!(Device::from_queries(floor_without(&[VkFeature::ShaderInt64])).is_ok());
++    match Device::from_queries(floor_without(&[address])) {
++        Err(Error::Unsupported(u)) => {
++            assert_eq!(u.feature, Feature::IdentityDomains);
++            assert_eq!(
++                u.needs,
++                Needs::AnyOf(vec![vec![Capability::Feature(address)]])
++            );
+         }
++        other => panic!("{:?}", other.map(|_| ())),
+     }
+ }
+ 
+diff --git a/crates/metal2vulkan/src/error/mod.rs b/crates/metal2vulkan/src/error/mod.rs
+index 9eef716df9d5ad6822c337491873d12a49f3ac40..b65850b0d2b19303bc3287b10709f3948481841c 100644
+--- a/crates/metal2vulkan/src/error/mod.rs
++++ b/crates/metal2vulkan/src/error/mod.rs
+@@ -716,6 +716,8 @@ pub enum Feature {
+     DescriptorCount,
+ 
+     // ---- Arithmetic ----
++    /// 64-bit shader integers.
++    Int64,
+     /// 64-bit float arithmetic.
+     Float64Arithmetic,
+ 
+@@ -875,8 +877,8 @@ pub enum Feature {
+     PushWindow,
+     /// The identity pointer and handle domains, where a pointer is the device address it holds and
+     /// a texture's or sampler's handle is its `gpuResourceID`: on a device without
+-    /// `bufferDeviceAddress` and `shaderInt64`
+-    /// (needing them, with no cause), and, on any device, a compile of a function holding a form
++    /// `bufferDeviceAddress`
++    /// (needing it, with no cause), and, on any device, a compile of a function holding a form
+     /// they do not lower yet ([`Needs::NotImplemented`], the form named by [`IdentityCause`]).
+     IdentityDomains,
+     /// A constants-block record LLVM defines that the typed model has no form for (a block
+diff --git a/crates/metal2vulkan/src/lower/access/copy.rs b/crates/metal2vulkan/src/lower/access/copy.rs
+index a631335a63871e3b88652b37cdf265e3cf25a49f..2835733a0c91d1e5443bf9d4410cd032c50d4344 100644
+--- a/crates/metal2vulkan/src/lower/access/copy.rs
++++ b/crates/metal2vulkan/src/lower/access/copy.rs
+@@ -794,10 +794,15 @@ pub fn base<'a>(
+ fn wide_delta(fb: &mut FunctionBuilder<'_>, d: Delta) -> BResult<Option<SValue>> {
+     Ok(match d {
+         Delta::Const(0) => None,
+-        Delta::Const(c) => Some(psb::k64(fb, u64::from(c))?),
++        Delta::Const(c) => Some(psb::address_const(fb, u64::from(c))?),
+         Delta::Value(v) => {
+-            let u64_ = u64_ty(fb)?;
+-            Some(fb.convert(ConvOp::UConvert, v, u64_)?)
++            if fb.module().pair_addresses {
++                let hi = k32(fb, 0)?;
++                Some(psb::join(fb, psb::Pair { lo: v, hi })?)
++            } else {
++                let u64_ = u64_ty(fb)?;
++                Some(fb.convert(ConvOp::UConvert, v, u64_)?)
++            }
+         }
+         Delta::Wide(v) => Some(v),
+     })
+@@ -1274,7 +1279,7 @@ pub fn emit<'c>(
+             // is read before any overlapping unit is written.
+             let d = position(cx, fb, dst, overlap)?;
+             let s = position(cx, fb, src, overlap)?;
+-            let forward = fb.binary(BinOp::ULessThanEqual, d, s)?;
++            let forward = psb::address_cmp(fb, BinOp::ULessThanEqual, d, s)?;
+             let (step, e) = (op.unit, Ends { dst, from });
+             let then: ArmFn<'_, EmitCx<'c>> = Box::new(move |fb, cx| {
+                 span_copy(cx, fb, e, step, n, tail, false)?;
+diff --git a/crates/metal2vulkan/src/lower/access/dynamic.rs b/crates/metal2vulkan/src/lower/access/dynamic.rs
+index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705e40ed20e 100644
+--- a/crates/metal2vulkan/src/lower/access/dynamic.rs
++++ b/crates/metal2vulkan/src/lower/access/dynamic.rs
+@@ -91,7 +91,7 @@ use crate::spirv::ids::{DemoteTy, TypeId, Value as SValue};
+ use crate::spirv::ir::{BinOp, ConvOp, Type as SType};
+ 
+ use super::local::{self, Home, LocalAccess};
+-use super::psb::PsbMem;
++use super::psb::{self, Pair, PsbMem};
+ use super::{
+     is_ptr_ty, not_lowered, operand, refuse, static_roots, Access, AccessPlan, BufferReach,
+     IndexForm, SideReach, Target, WideGepTerms,
+@@ -450,7 +450,7 @@ pub fn param_value(
+     let Some(slot) = param_slot(cx.entry, b) else {
+         return Err(cx.fail(format!("parameter {} is no buffer slot", b.param)));
+     };
+-    super::pointer::slot_address(cx, fb, slot).map(Some)
++    super::pointer::slot_memory_address(cx, fb, slot).map(Some)
+ }
+ 
+ /// The 8-byte leaf of a stored pointer (its guest address, a `u64`).
+@@ -459,30 +459,7 @@ fn pointer_leaf(
+     ty: crate::air::ir::TypeId,
+     align: Option<Align>,
+ ) -> Result<Leaf, Error> {
+-    let bytes = cx
+-        .memory
+-        .layouts
+-        .store_size(ty)
+-        .ok_or_else(|| refuse(AccessCause::PointerSize))?;
+-    if bytes != 8 {
+-        return Err(refuse(AccessCause::PointerSize));
+-    }
+-    let align = align.map_or(1, |a| a.bytes());
+-    Ok(Leaf {
+-        form: Form {
+-            held: Held::Int {
+-                bits: 64,
+-                container: 64,
+-            },
+-            lanes: 1,
+-        },
+-        bytes: 8,
+-        path: if align >= 4 {
+-            Path::Aligned
+-        } else {
+-            Path::Bytes
+-        },
+-    })
++    super::pointer::address_leaf(cx, ty, align)
+ }
+ 
+ /// A static-root load (or, `write`, store) of `leaf` through `ptr` (the access family's
+@@ -566,6 +543,12 @@ pub fn select(
+         } if result_wide => {
+             let base = wide_operand(cx, *base)?;
+             let (konst, terms) = super::gep_offset_wide(cx, *src_ty, indices)?;
++            if terms
++                .iter()
++                .any(|(_, _, form)| matches!(form, IndexForm::Wide))
++            {
++                psb::require_int64(cx.profile)?;
++            }
+             DynStrategy::Gep { base, konst, terms }
+         }
+         InstKind::Cast {
+@@ -607,7 +590,10 @@ pub fn select(
+                 return Err(refuse(AccessCause::PointerInteger));
+             }
+             DynStrategy::FromInt {
+-                of: operand(cx, *v)?,
++                of: {
++                    psb::require_int64(cx.profile)?;
++                    operand(cx, *v)?
++                },
+             }
+         }
+         InstKind::Load {
+@@ -663,6 +649,9 @@ pub fn select(
+                 Some(Type::Int(b @ 1..=64)) => *b,
+                 _ => return Err(refuse(AccessCause::PointerInteger)),
+             };
++            if bits > 32 && !super::pointer::is_pointer_int(cx, here) {
++                psb::require_int64(cx.profile)?;
++            }
+             DynStrategy::ToInt {
+                 of: stored(cx, *v)?,
+                 bits,
+@@ -704,14 +693,18 @@ pub fn select(
+             if is_ptr_ty(cx, ty) {
+                 return Err(refuse(AccessCause::PointerStore));
+             }
+-            let leaf = leaf::leaf_of(
+-                cx.entry,
+-                cx.profile,
+-                &cx.memory.layouts,
+-                ty,
+-                align_of(*align),
+-                cx.memory.proven_align(cx.entry, *ptr),
+-            )?;
++            let leaf = if super::pointer::is_pointer_int(cx, *val) {
++                pointer_leaf(cx, ty, *align)?
++            } else {
++                leaf::leaf_of(
++                    cx.entry,
++                    cx.profile,
++                    &cx.memory.layouts,
++                    ty,
++                    align_of(*align),
++                    cx.memory.proven_align(cx.entry, *ptr),
++                )?
++            };
+             let value = stored_value(cx, *val)?;
+             DynStrategy::Store(WideAccess {
+                 ptr: plan_deref(cx, *ptr)?,
+@@ -970,6 +963,31 @@ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
+ 
+ /// The index operand `x` (held in `form`) as its 64-bit value.
+ fn index_u64(fb: &mut FunctionBuilder<'_>, x: SValue, form: IndexForm) -> BResult<SValue> {
++    if fb.module().pair_addresses {
++        let (lo, signed) = match form {
++            IndexForm::Wide => return Ok(x),
++            IndexForm::WordZero => (x, false),
++            IndexForm::Word => (x, true),
++            IndexForm::Narrow { bits } => {
++                let s = k32(fb, 32 - u32::from(bits))?;
++                let up = fb.binary(BinOp::ShiftLeftLogical, x, s)?;
++                (fb.binary(BinOp::ShiftRightArithmetic, up, s)?, true)
++            }
++            IndexForm::Bool | IndexForm::BoolZero => {
++                let signed = matches!(form, IndexForm::Bool);
++                let yes = k32(fb, if signed { u32::MAX } else { 1 })?;
++                let no = k32(fb, 0)?;
++                (fb.select(x, yes, no)?, signed)
++            }
++        };
++        let hi = if signed {
++            let shift = k32(fb, 31)?;
++            fb.binary(BinOp::ShiftRightArithmetic, lo, shift)?
++        } else {
++            k32(fb, 0)?
++        };
++        return psb::join(fb, Pair { lo, hi });
++    }
+     let u64_ = u64_ty(fb)?;
+     match form {
+         IndexForm::Wide => Ok(x),
+@@ -1003,7 +1021,7 @@ fn wide_of(parts: [SValue; 4]) -> SValue {
+ /// The fields of wide pointer value `p`, the address it holds: `[0, p, 0, 0]`, the constant zeros
+ /// folding where they are used ([`add64`]).
+ fn fields(fb: &mut FunctionBuilder<'_>, p: SValue) -> BResult<[SValue; 4]> {
+-    let zero = k64(fb, 0)?;
++    let zero = psb::address_const(fb, 0)?;
+     Ok([zero, p, zero, zero])
+ }
+ 
+@@ -1016,7 +1034,7 @@ fn add64(fb: &mut FunctionBuilder<'_>, a: SValue, b: SValue) -> BResult<SValue>
+     if fb.const_scalar(b)? == Some(0) {
+         return Ok(a);
+     }
+-    fb.binary(BinOp::IAdd, a, b)
++    psb::address_add(fb, a, b)
+ }
+ 
+ /// The access `a` through its wide pointer: the loaded value, or the stored value's store.
+@@ -1070,7 +1088,10 @@ fn base_with(
+ ) -> BResult<WideBase> {
+     let [_, at, host, _] = fields(fb, p)?;
+     let zero = match cx.plan.families.access.dynamic.derefs {
+-        true => Some(cx.push_field(fb, PushField::ZeroAddress)?),
++        true => {
++            let zero = cx.push_field(fb, PushField::ZeroAddress)?;
++            Some(zero)
++        }
+         false => None,
+     };
+     Ok(WideBase {
+@@ -1100,7 +1121,7 @@ pub(super) fn wide_at(
+     stored: Option<SValue>,
+ ) -> BResult<Option<SValue>> {
+     let at = match d {
+-        Some(d) => fb.binary(BinOp::IAdd, b.at, d)?,
++        Some(d) => psb::address_add(fb, b.at, d)?,
+         None => b.at,
+     };
+     let (aligned, low) = super::psb::split_word(fb, at)?;
+@@ -1119,8 +1140,8 @@ pub(super) fn wide_at(
+     // Under the null floor a load reads each unit at the zero range, and a store runs nothing.
+     let live = match b.zero {
+         Some(zero) => {
+-            let floor = k64(fb, NULL_FLOOR)?;
+-            let live = fb.binary(BinOp::UGreaterThanEqual, at, floor)?;
++            let floor = psb::address_const(fb, NULL_FLOOR)?;
++            let live = psb::address_cmp(fb, BinOp::UGreaterThanEqual, at, floor)?;
+             if stored.is_none() {
+                 mem = mem.outside(live, zero);
+             }
+@@ -1181,10 +1202,21 @@ pub(super) fn atomic_address(
+     let p = cx.operand(fb, ptr)?;
+     let [_, at, host, _] = fields(fb, p)?;
+     let word = u64::from(n.max(4));
+-    let mask = k64(fb, !(word - 1))?;
+-    let aligned = fb.binary(BinOp::BitwiseAnd, at, mask)?;
++    let aligned = if psb::is_pair(fb, at)? {
++        let Pair { lo, hi } = psb::split(fb, at)?;
++        let mask = k32(fb, !(word as u32 - 1))?;
++        let lo = fb.binary(BinOp::BitwiseAnd, lo, mask)?;
++        psb::join(fb, Pair { lo, hi })?
++    } else {
++        let mask = k64(fb, !(word - 1))?;
++        fb.binary(BinOp::BitwiseAnd, at, mask)?
++    };
+     let addr = add64(fb, host, aligned)?;
+-    let byte = if n < 4 {
++    let byte = if n < 4 && psb::is_pair(fb, at)? {
++        let low = psb::low_word(fb, at)?;
++        let three = k32(fb, 3)?;
++        Some(fb.binary(BinOp::BitwiseAnd, low, three)?)
++    } else if n < 4 {
+         let three = k64(fb, 3)?;
+         let low = fb.binary(BinOp::BitwiseAnd, at, three)?;
+         let u32_ = fb.module().ty(SType::Int {
+@@ -1198,8 +1230,8 @@ pub(super) fn atomic_address(
+     // Under the null floor an atomic runs nothing.
+     let inb = match cx.plan.families.access.dynamic.derefs {
+         true => {
+-            let floor = k64(fb, NULL_FLOOR)?;
+-            Some(fb.binary(BinOp::UGreaterThanEqual, at, floor)?)
++            let floor = psb::address_const(fb, NULL_FLOOR)?;
++            Some(psb::address_cmp(fb, BinOp::UGreaterThanEqual, at, floor)?)
+         }
+         false => None,
+     };
+@@ -1210,6 +1242,19 @@ pub(super) fn atomic_address(
+ /// (its low bit), a wider integer zero-extended in its container (a `u32` up to 32 bits, else a
+ /// `u64`).
+ fn truncated(fb: &mut FunctionBuilder<'_>, a: SValue, bits: u8) -> BResult<SValue> {
++    if bits <= 32 && psb::is_pair(fb, a)? {
++        let a = psb::low_word(fb, a)?;
++        if bits == 32 {
++            return Ok(a);
++        }
++        let mask = k32(fb, (1u32 << bits) - 1)?;
++        let value = fb.binary(BinOp::BitwiseAnd, a, mask)?;
++        if bits == 1 {
++            let zero = k32(fb, 0)?;
++            return fb.binary(BinOp::INotEqual, value, zero);
++        }
++        return Ok(value);
++    }
+     match bits {
+         1 => {
+             let one = k64(fb, 1)?;
+@@ -1242,7 +1287,7 @@ fn wide_side(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> B
+     match side {
+         Side::Ptr(p) => cx.operand(fb, p),
+         Side::Null => {
+-            let zero = k64(fb, 0)?;
++            let zero = psb::address_const(fb, 0)?;
+             Ok(wide_of([zero; 4]))
+         }
+     }
+@@ -1251,7 +1296,7 @@ fn wide_side(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> B
+ /// The Metal address of wide pointer `side`, the address it holds (0 for the null constant).
+ fn metal_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> BResult<SValue> {
+     let p = match side {
+-        Side::Null => return k64(fb, 0),
++        Side::Null => return psb::address_const(fb, 0),
+         Side::Ptr(p) => cx.operand(fb, p)?,
+     };
+     // A wide pointer is the address it holds.
+@@ -1271,7 +1316,7 @@ pub(super) fn static_guest_address(
+ ) -> BResult<SValue> {
+     let root = fb.composite_extract(fat, &[0])?;
+     let m = fb.composite_extract(fat, &[1])?;
+-    let mut acc = k64(fb, 0)?;
++    let mut acc = psb::address_const(fb, 0)?;
+     for t in targets {
+         let Some(choice) = cx.plan.slots.get(t.slot).copied().flatten() else {
+             return Err(cx.fail("a guest address names an unplanned slot"));
+@@ -1280,9 +1325,9 @@ pub(super) fn static_guest_address(
+             crate::pipeline::interface::Window::Bounded { start, .. } => start,
+             crate::pipeline::interface::Window::Whole => 0,
+         };
+-        let base = super::pointer::slot_address(cx, fb, choice.slot)?;
++        let base = super::pointer::slot_memory_address(cx, fb, choice.slot)?;
+         let disp = super::psb::displacement(fb, m, start)?;
+-        let guest = fb.binary(BinOp::IAdd, base, disp)?;
++        let guest = psb::address_add(fb, base, disp)?;
+         let r = k32(fb, t.root)?;
+         let here = fb.binary(BinOp::IEqual, root, r)?;
+         acc = fb.select(here, guest, acc)?;
+@@ -1317,17 +1362,16 @@ pub fn emit(
+             let p = cx.operand(fb, *base)?;
+             let [root, mut off, host, size] = fields(fb, p)?;
+             if *konst != 0 {
+-                let c = k64(fb, *konst)?;
+-                off = fb.binary(BinOp::IAdd, off, c)?;
++                let c = psb::address_const(fb, *konst)?;
++                off = psb::address_add(fb, off, c)?;
+             }
+             for (v, stride, form) in terms {
+                 let x = cx.operand(fb, *v)?;
+                 let mut x = index_u64(fb, x, *form)?;
+                 if *stride != 1 {
+-                    let s = k64(fb, *stride)?;
+-                    x = fb.binary(BinOp::IMul, x, s)?;
++                    x = psb::scale_displacement(fb, x, *stride)?;
+                 }
+-                off = fb.binary(BinOp::IAdd, off, x)?;
++                off = psb::address_add(fb, off, x)?;
+             }
+             wide_of([root, off, host, size])
+         }
+@@ -1407,7 +1451,7 @@ pub fn emit(
+                 IntPredicate::Slt => BinOp::SLessThan,
+                 IntPredicate::Sle => BinOp::SLessThanEqual,
+             };
+-            fb.binary(op, a, b)?
++            psb::address_cmp(fb, op, a, b)?
+         }
+     };
+     cx.define(vid, r);
+diff --git a/crates/metal2vulkan/src/lower/access/emit.rs b/crates/metal2vulkan/src/lower/access/emit.rs
+index d0a94274b11baecc5ce295a4a375cd924f402b5d..b574544dc4ebee490639d0961e0bb2f097c43ed5 100644
+--- a/crates/metal2vulkan/src/lower/access/emit.rs
++++ b/crates/metal2vulkan/src/lower/access/emit.rs
+@@ -388,7 +388,7 @@ fn prepare_access(
+                 psb::prepare_direct(base, m, held)
+             }
+             None => {
+-                let address = super::pointer::slot_address(cx, fb, choice.slot)?;
++                let address = super::pointer::slot_memory_address(cx, fb, choice.slot)?;
+                 psb::prepare_at(fb, address, m)?
+             }
+         };
+diff --git a/crates/metal2vulkan/src/lower/access/function_table.rs b/crates/metal2vulkan/src/lower/access/function_table.rs
+index 7b6ebeefd0d92c4d6f73173b5afcfdb0f963d14d..229a2347ba6e624e7f503cd7eee17c16ea05bf53 100644
+--- a/crates/metal2vulkan/src/lower/access/function_table.rs
++++ b/crates/metal2vulkan/src/lower/access/function_table.rs
+@@ -54,7 +54,7 @@ use crate::spirv::error::BResult;
+ use crate::spirv::ids::FuncId;
+ use crate::spirv::ir::{BinOp, ConvOp, Type as SType};
+ 
+-use super::psb::{k64, PsbMem};
++use super::psb::{self, k64, Pair, PsbMem};
+ 
+ /// Where a function's table reads find the tables' words.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -291,6 +291,9 @@ fn entry_address(
+ ) -> BResult<crate::spirv::ids::Value> {
+     let lo = handles::entry_field(fb, directory, entry, EntryField::Element)?;
+     let hi = handles::entry_field(fb, directory, entry, EntryField::Flags)?;
++    if fb.module().pair_addresses {
++        return psb::join(fb, Pair { lo, hi });
++    }
+     let u64_ty = fb.module().ty(SType::Int {
+         width: 64,
+         signed: false,
+@@ -320,10 +323,9 @@ fn addressed_word(
+     let address = entry_address(fb, directory, entry)?;
+     let last = handles::last_entry(fb, directory)?;
+     let parked = entry_address(fb, directory, last)?;
+-    let null = k64(fb, 0)?;
+-    let live = fb.binary(BinOp::INotEqual, address, null)?;
++    let live = psb::nonzero(fb, address)?;
+     let at_address = fb.select(live, address, parked)?;
+-    let readable = fb.binary(BinOp::INotEqual, at_address, null)?;
++    let readable = psb::nonzero(fb, at_address)?;
+     let read: ArmFn<'_, ()> = Box::new(move |fb, _| {
+         let mut words = PsbMem::at(at_address);
+         let one = k32(fb, 1)?;
+diff --git a/crates/metal2vulkan/src/lower/access/icb.rs b/crates/metal2vulkan/src/lower/access/icb.rs
+index 4aec96e1f1d98da2170a992ee6bf846cc547eadc..e20f679d1826837a42bfc0e69d91abdc8200215b 100644
+--- a/crates/metal2vulkan/src/lower/access/icb.rs
++++ b/crates/metal2vulkan/src/lower/access/icb.rs
+@@ -71,7 +71,6 @@ use crate::lower::emit::EmitCx;
+ use crate::lower::select::SelectCx;
+ use crate::memory::leaf::k32;
+ use crate::memory::provenance::Repr;
+-use crate::memory::roots::k64;
+ use crate::pipeline::IndirectDrawLayout as Records;
+ use crate::spirv::builder::constructs::{ArmEnd, ArmFn};
+ use crate::spirv::builder::FunctionBuilder;
+@@ -79,7 +78,7 @@ use crate::spirv::error::BResult;
+ use crate::spirv::ids::Value as SValue;
+ use crate::spirv::ir::{BinOp, ConvOp, MemAccess, Type as SType};
+ 
+-use super::{buffer_roots, dynamic, operand, pointer, refuse, Target, SLOT_ADDRESS_BIAS};
++use super::{buffer_roots, dynamic, operand, pointer, psb, refuse, Target, SLOT_ADDRESS_BIAS};
+ 
+ /// One operation's writes into its command.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+@@ -370,19 +369,9 @@ pub fn select(cx: &mut SelectCx<'_>, inst: &Inst, m: &mut Meter) -> Result<Optio
+ 
+ // ---- Emission ----
+ 
+-/// `x` (a `u32`) as a `u64`.
+-fn wide(fb: &mut FunctionBuilder<'_>, x: SValue) -> BResult<SValue> {
+-    let u64_ = fb.module().ty(SType::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+-    fb.convert(ConvOp::UConvert, x, u64_)
+-}
+-
+ /// The `u32` of the header at `records` (a `u64`) plus `at`.
+ fn header(fb: &mut FunctionBuilder<'_>, records: SValue, at: u32) -> BResult<SValue> {
+-    let at = k64(fb, u64::from(at))?;
+-    let p = fb.binary(BinOp::IAdd, records, at)?;
++    let p = psb::add_constant(fb, records, at)?;
+     let u32_ = fb.module().ty(SType::Int {
+         width: 32,
+         signed: false,
+@@ -400,7 +389,7 @@ fn header(fb: &mut FunctionBuilder<'_>, records: SValue, at: u32) -> BResult<SVa
+ /// The Metal address of `a`, a `u64`.
+ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Address) -> BResult<SValue> {
+     match a {
+-        Address::Null => k64(fb, 0),
++        Address::Null => psb::address_const(fb, 0),
+         Address::Wide(p) => {
+             // A wide pointer is the address it holds.
+             cx.operand(fb, *p)
+@@ -422,8 +411,7 @@ fn headers(
+     records: SValue,
+     address: Option<u32>,
+ ) -> BResult<Vec<SValue>> {
+-    let zero = k64(fb, 0)?;
+-    let present = fb.binary(BinOp::INotEqual, records, zero)?;
++    let present = psb::nonzero(fb, records)?;
+     let read: ArmFn<'_, ()> = Box::new(move |fb, _| {
+         let mut words = Vec::with_capacity(5);
+         for at in [
+@@ -435,13 +423,9 @@ fn headers(
+             words.push(header(fb, records, at)?);
+         }
+         if let Some(at) = address {
+-            let at = k64(fb, u64::from(at))?;
+-            let at = fb.binary(BinOp::IAdd, records, at)?;
+-            let u64_ = fb.module().ty(SType::Int {
+-                width: 64,
+-                signed: false,
+-            })?;
+-            let place = fb.device_place_read_only(at, u64_)?;
++            let at = psb::add_constant(fb, records, at)?;
++            let ty = fb.value_ty(records)?;
++            let place = fb.device_place_read_only(at, ty)?;
+             words.push(fb.load(
+                 place,
+                 MemAccess {
+@@ -455,7 +439,7 @@ fn headers(
+     let none: ArmFn<'_, ()> = Box::new(move |fb, _| {
+         let mut words = vec![k32(fb, 0)?; 4];
+         if address.is_some() {
+-            words.push(k64(fb, 0)?);
++            words.push(psb::address_const(fb, 0)?);
+         }
+         Ok(ArmEnd::FallThrough(words))
+     });
+@@ -465,9 +449,14 @@ fn headers(
+ /// `address` (a `u64`), or `nil` where it is 0: a nil buffer's address of 0 is written as the nil
+ /// buffer's, so that no execution reads at address 0.
+ fn or_nil(fb: &mut FunctionBuilder<'_>, address: SValue, nil: SValue) -> BResult<SValue> {
+-    let zero = k64(fb, 0)?;
+-    let null = fb.binary(BinOp::IEqual, address, zero)?;
+-    fb.select(null, nil, address)
++    if psb::is_pair(fb, address)? {
++        let present = psb::nonzero(fb, address)?;
++        fb.select(present, address, nil)
++    } else {
++        let zero = psb::k64(fb, 0)?;
++        let null = fb.binary(BinOp::IEqual, address, zero)?;
++        fb.select(null, nil, address)
++    }
+ }
+ 
+ /// Emit command `c`'s writes, where its index is below the capacity (and its slot below its
+@@ -495,17 +484,21 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+     let index = cx.operand(fb, c.index)?;
+     let mut valid = fb.binary(BinOp::ULessThan, index, capacity)?;
+     // The command's first byte: the records past the header, `index` strides on.
+-    let i = wide(fb, index)?;
+-    let s = wide(fb, stride)?;
+-    let scaled = fb.binary(BinOp::IMul, i, s)?;
+-    let first = k64(fb, u64::from(Records::HEADER_BYTES))?;
+-    let past = fb.binary(BinOp::IAdd, records, first)?;
+-    let command = fb.binary(BinOp::IAdd, past, scaled)?;
++    let command = if psb::is_pair(fb, records)? {
++        let past = psb::add_constant(fb, records, Records::HEADER_BYTES)?;
++        psb::add_product(fb, past, index, stride)?
++    } else {
++        let ty = fb.value_ty(records)?;
++        let i = fb.convert(ConvOp::UConvert, index, ty)?;
++        let s = fb.convert(ConvOp::UConvert, stride, ty)?;
++        let scaled = fb.binary(BinOp::IMul, i, s)?;
++        let past = psb::add_constant(fb, records, Records::HEADER_BYTES)?;
++        fb.binary(BinOp::IAdd, past, scaled)?
++    };
+     let eight = k32(fb, Records::SLOT_BYTES)?;
+     let slots = fb.binary(BinOp::IAdd, vertex_slots, fragment_slots)?;
+     let index_at = fb.binary(BinOp::IMul, slots, eight)?;
+-    let index_at = wide(fb, index_at)?;
+-    let token = fb.binary(BinOp::IAdd, command, index_at)?;
++    let token = psb::add_u32(fb, command, index_at)?;
+     // Each store: its address (a `u64`), its value, and its bytes (4 or 8).
+     let mut stores: Vec<(SValue, SValue, u8)> = Vec::new();
+     match &c.write {
+@@ -526,12 +519,16 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+                 Some(v) => fb.binary(BinOp::IAdd, v, slot)?,
+             };
+             let at = fb.binary(BinOp::IMul, at, eight)?;
+-            let at = wide(fb, at)?;
+-            let to = fb.binary(BinOp::IAdd, command, at)?;
++            let to = psb::add_u32(fb, command, at)?;
+             let address = emit_address(cx, fb, address)?;
+             let address = or_nil(fb, address, nil(cx)?)?;
+-            let bias = k64(fb, SLOT_ADDRESS_BIAS)?;
+-            let word = fb.binary(BinOp::ISub, address, bias)?;
++            let word = if psb::is_pair(fb, address)? {
++                let bias = psb::address_const(fb, SLOT_ADDRESS_BIAS.wrapping_neg())?;
++                psb::address_add(fb, address, bias)?
++            } else {
++                let bias = psb::k64(fb, SLOT_ADDRESS_BIAS)?;
++                fb.binary(BinOp::ISub, address, bias)?
++            };
+             stores.push((to, word, 8));
+         }
+         Write::Indexed {
+@@ -569,8 +566,7 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+                 )
+                 .chain([(PLAIN_AT, zero)]);
+             for (at, x) in words {
+-                let at = k64(fb, u64::from(at))?;
+-                let to = fb.binary(BinOp::IAdd, token, at)?;
++                let to = psb::add_constant(fb, token, at)?;
+                 stores.push((to, x, 4));
+             }
+         }
+@@ -583,8 +579,7 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+             let draw = [*count, *instances, *start, *base_instance];
+             for (word, x) in draw.into_iter().enumerate() {
+                 let x = cx.operand(fb, x)?;
+-                let at = k64(fb, u64::from(PLAIN_AT + 4 * word as u32))?;
+-                let to = fb.binary(BinOp::IAdd, token, at)?;
++                let to = psb::add_constant(fb, token, PLAIN_AT + 4 * word as u32)?;
+                 stores.push((to, x, 4));
+             }
+             // The index token of a reset, and the indexed draw's index count: 0.
+@@ -595,8 +590,7 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+             let ty = k32(fb, Records::INDEX_UINT32)?;
+             let zero = k32(fb, 0)?;
+             for (at, x) in [(8, zero), (12, ty), (DRAW_AT, zero)] {
+-                let at = k64(fb, u64::from(at))?;
+-                let to = fb.binary(BinOp::IAdd, token, at)?;
++                let to = psb::add_constant(fb, token, at)?;
+                 stores.push((to, x, 4));
+             }
+         }
+@@ -614,27 +608,23 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+             let factors = or_nil(fb, factors, nil)?;
+             stores.push((token, factors, 8));
+             let patch_indices = emit_address(cx, fb, patch_indices)?;
+-            let at = k64(fb, u64::from(PATCH_INDICES_AT))?;
+-            let to = fb.binary(BinOp::IAdd, token, at)?;
++            let to = psb::add_constant(fb, token, PATCH_INDICES_AT)?;
+             stores.push((to, patch_indices, 8));
+             if let Some(control_points) = control_points {
+                 let control_points = emit_address(cx, fb, control_points)?;
+                 let control_points = or_nil(fb, control_points, nil)?;
+-                let at = k64(fb, u64::from(CONTROL_POINTS_AT))?;
+-                let to = fb.binary(BinOp::IAdd, token, at)?;
++                let to = psb::add_constant(fb, token, CONTROL_POINTS_AT)?;
+                 stores.push((to, control_points, 8));
+             }
+             let draw = [*count, *instances, *start, *base_instance];
+             for (word, x) in draw.into_iter().enumerate() {
+                 let x = cx.operand(fb, x)?;
+-                let at = k64(fb, u64::from(DRAW_AT + 4 * word as u32))?;
+-                let to = fb.binary(BinOp::IAdd, token, at)?;
++                let to = psb::add_constant(fb, token, DRAW_AT + 4 * word as u32)?;
+                 stores.push((to, x, 4));
+             }
+             // The plain draw's vertex count: 0.
+             let zero = k32(fb, 0)?;
+-            let at = k64(fb, u64::from(PLAIN_AT))?;
+-            let to = fb.binary(BinOp::IAdd, token, at)?;
++            let to = psb::add_constant(fb, token, PLAIN_AT)?;
+             stores.push((to, zero, 4));
+         }
+         Write::Reset => {
+@@ -649,18 +639,14 @@ pub fn emit(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, c: &Command) -> B
+                 .chain((0..5u32).map(|word| (DRAW_AT + 4 * word, zero)))
+                 .chain((0..4u32).map(|word| (PLAIN_AT + 4 * word, zero)));
+             for (at, x) in words {
+-                let at = k64(fb, u64::from(at))?;
+-                let to = fb.binary(BinOp::IAdd, token, at)?;
++                let to = psb::add_constant(fb, token, at)?;
+                 stores.push((to, x, 4));
+             }
+         }
+     }
+     let write: ArmFn<'_, ()> = Box::new(move |fb, _| {
+         for (to, x, bytes) in stores {
+-            let ty = fb.module().ty(SType::Int {
+-                width: 8 * bytes,
+-                signed: false,
+-            })?;
++            let ty = fb.value_ty(x)?;
+             let place = fb.device_place(to, ty)?;
+             fb.store(
+                 place,
+diff --git a/crates/metal2vulkan/src/lower/access/index.rs b/crates/metal2vulkan/src/lower/access/index.rs
+index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e2237a7ae7c 100644
+--- a/crates/metal2vulkan/src/lower/access/index.rs
++++ b/crates/metal2vulkan/src/lower/access/index.rs
+@@ -22,9 +22,10 @@
+ //! arena, a table, a typed alloca) or an operand of another index word. It is held as its low word,
+ //! a `u32` (`ArithStrategy::IndexWord`), and a GEP reads it as a zero-extended word; a wide
+ //! pointer's offset is 64-bit, so an index of one needs the whole value and keeps its 64-bit form.
+-//! Both sets are the largest fixed point of these rules ([`index_values`]). Any other `i64` index
+-//! (a 64-bit load, a shift right, arithmetic with any other use) is a 64-bit value of the arith
+-//! family.
++//! Without `shaderInt64`, an index-only logical right shift by a constant below 32 is also
++//! an index word when its input is a zero extension or masked to at most 32 bits. No high
++//! bit can shift into the low word. Both sets are the largest fixed point of these rules
++//! ([`index_values_for`]). An index outside those rules is a 64-bit value of the arith family.
+ //!
+ //! **Across blocks**. An index extension has no value of its own: a use of it reads its operand,
+ //! where the use stands. `select` computes the block-crossing values and `lower::emit` each block's
+@@ -92,16 +93,20 @@ fn word_op(module: &Module, op: AirBin, b: Value) -> bool {
+     }
+ }
+ 
+-/// The low word of integer constant `v`.
+-fn const_word(module: &Module, v: Value) -> Option<u32> {
++fn const_int(module: &Module, v: Value) -> Option<u64> {
+     let Value::Const(c) = v else { return None };
+     match &module.consts().get(c)?.value {
+-        Const::Int(u) => Some(*u as u32),
++        Const::Int(u) => Some(*u),
+         Const::Null => Some(0),
+         _ => None,
+     }
+ }
+ 
++/// The low word of integer constant `v`.
++fn const_word(module: &Module, v: Value) -> Option<u32> {
++    const_int(module, v).map(|n| n as u32)
++}
++
+ /// The index extensions and index words of `body` (the module docs' rules), whose GEPs' bases
+ /// have the representations of `memory`. The candidates are found in one pass over the body and
+ /// their uses in a second; a worklist then removes every candidate with a disqualifying use or
+@@ -112,22 +117,35 @@ fn const_word(module: &Module, v: Value) -> Option<u32> {
+ /// instruction operands (every worklist item is a candidate at the start or a use or operand of one
+ /// removed candidate). Its tables are charged before they are built, from the first pass's counts,
+ /// and released on return; the two result sets are the plan's.
++#[cfg(test)]
+ pub fn index_values(
+     module: &Module,
+     func: FuncId,
+     body: &Body,
+     memory: &MemoryPlan,
+     m: &mut Meter,
++) -> Result<IndexValues, Error> {
++    index_values_for(module, func, body, memory, false, m)
++}
++
++fn index_values_for(
++    module: &Module,
++    func: FuncId,
++    body: &Body,
++    memory: &MemoryPlan,
++    pair: bool,
++    m: &mut Meter,
+ ) -> Result<IndexValues, Error> {
+     let mut node: BTreeMap<InstId, Node> = BTreeMap::new();
+     let mut charged = 0usize;
+-    let result = candidates(module, func, body, &mut node, &mut charged, m).and_then(|operands| {
+-        if node.is_empty() {
+-            Ok(IndexValues::default())
+-        } else {
+-            fixed_point(body, memory, &node, operands, m)
+-        }
+-    });
++    let result =
++        candidates(module, func, body, pair, &mut node, &mut charged, m).and_then(|operands| {
++            if node.is_empty() {
++                Ok(IndexValues::default())
++            } else {
++                fixed_point(body, memory, &node, operands, m)
++            }
++        });
+     m.release(charged);
+     result
+ }
+@@ -139,6 +157,7 @@ fn candidates(
+     module: &Module,
+     func: FuncId,
+     body: &Body,
++    pair: bool,
+     node: &mut BTreeMap<InstId, Node>,
+     charged: &mut usize,
+     m: &mut Meter,
+@@ -151,6 +170,27 @@ fn candidates(
+         }
+     };
+     let entry = tree_bytes(1, std::mem::size_of::<(InstId, Node)>());
++    let fits_word = |v| {
++        if let Some(k) = const_int(module, v) {
++            return u32::try_from(k).is_ok();
++        }
++        let Value::Inst(id) = v else { return false };
++        match body.insts.get(id).map(|i| &i.kind) {
++            Some(InstKind::Cast {
++                op: CastOp::ZExt,
++                v,
++            }) => matches!(int_of(*v), Some(1..=32)),
++            Some(InstKind::BinOp {
++                op: AirBin::And,
++                a,
++                b,
++                ..
++            }) => [*a, *b]
++                .into_iter()
++                .any(|v| const_int(module, v).is_some_and(|k| u32::try_from(k).is_ok())),
++            _ => false,
++        }
++    };
+     let mut operands = 0usize;
+     for (id, inst) in body.insts.iter() {
+         m.tick(1)?;
+@@ -172,7 +212,12 @@ fn candidates(
+                     Value::Inst(_) => true,
+                     Value::Arg(_) => false,
+                 };
+-                (word_op(module, *op, *b) && operand(a) && operand(b)).then_some(Node::Word)
++                let word_shift = pair
++                    && *op == AirBin::LShr
++                    && fits_word(*a)
++                    && const_int(module, *b).is_some_and(|k| k < 32);
++                ((word_op(module, *op, *b) || word_shift) && operand(a) && operand(b))
++                    .then_some(Node::Word)
+             }
+             _ => None,
+         };
+@@ -305,7 +350,14 @@ fn fixed_point_charged(
+ /// function before selecting any instruction, so every query below reads the planned sets, and so
+ /// does [`read_value`] for the block-crossing values.
+ pub fn plan_extensions(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
+-    let values = index_values(&cx.entry.module, cx.entry.func, cx.body, cx.memory, m)?;
++    let values = index_values_for(
++        &cx.entry.module,
++        cx.entry.func,
++        cx.body,
++        cx.memory,
++        super::psb::pair_addresses(cx.profile),
++        m,
++    )?;
+     let access = &mut cx.families.access;
+     access.index_extensions = values.extensions;
+     access.index_words = values.words;
+@@ -410,6 +462,7 @@ pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Erro
+         AirBin::Sub => BinOp::ISub,
+         AirBin::Mul => BinOp::IMul,
+         AirBin::Shl => BinOp::ShiftLeftLogical,
++        AirBin::LShr => BinOp::ShiftRightLogical,
+         AirBin::And => BinOp::BitwiseAnd,
+         AirBin::Or => BinOp::BitwiseOr,
+         AirBin::Xor => BinOp::BitwiseXor,
+diff --git a/crates/metal2vulkan/src/lower/access/mod.rs b/crates/metal2vulkan/src/lower/access/mod.rs
+index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..8103ce321f658bec668785df5cd581eb44bf2f1b 100644
+--- a/crates/metal2vulkan/src/lower/access/mod.rs
++++ b/crates/metal2vulkan/src/lower/access/mod.rs
+@@ -665,10 +665,13 @@ pub fn lowered_pointer(cx: &SelectCx<'_>, v: Value) -> Result<DemoteTy, Error> {
+ /// offset or a handle index, `u64` for a device address, `None` for the others.
+ pub fn spirv_type(mb: &mut ModuleBuilder, ty: &DemoteTy) -> BResult<Option<TypeId>> {
+     match ty {
+-        DemoteTy::Address => Ok(Some(mb.ty(SType::Int {
+-            width: 64,
+-            signed: false,
+-        })?)),
++        DemoteTy::Address => {
++            let u32_ = mb.ty(SType::Int {
++                width: 32,
++                signed: false,
++            })?;
++            Ok(Some(psb::address_type(mb, mb.pair_addresses, u32_)?))
++        }
+         DemoteTy::ArenaOffset | DemoteTy::HandleIndex => Ok(Some(mb.ty(SType::Int {
+             width: 32,
+             signed: false,
+@@ -733,6 +736,8 @@ pub struct AccessPlan {
+     pub index_extensions: BTreeSet<InstId>,
+     /// The function's index words ([`index`]): planned with the index extensions.
+     pub index_words: BTreeSet<InstId>,
++    pub pointer_ints: BTreeSet<InstId>,
++    pub pointer_high_words: BTreeSet<InstId>,
+     /// The function's handle words ([`handle`]): integer loads of a handle-array element or of an
+     /// argument-buffer member's resource id that only `inttoptr`s back to the handle read, and the
+     /// members of the word webs that hold one class's handles (`memory::provenance::WordWebs`),
+@@ -1508,13 +1513,10 @@ pub fn object_region(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>) -> BResu
+         signed: false,
+     })?;
+     let mut words = Vec::with_capacity(4);
+-    for at in 0..3u64 {
++    for at in 0..3 {
+         let at = match at {
+             0 => address,
+-            at => {
+-                let offset = crate::memory::roots::k64(fb, 4 * at)?;
+-                fb.binary(crate::spirv::ir::BinOp::IAdd, address, offset)?
+-            }
++            at => psb::add_constant(fb, address, 4 * at)?,
+         };
+         let place = fb.device_place(at, u32_)?;
+         let access = crate::spirv::ir::MemAccess {
+@@ -1550,11 +1552,14 @@ pub fn replay_guest_base(
+     slot: SlotRef,
+ ) -> BResult<SValue> {
+     let table = cx.push_field(fb, PushField::RootTableAddress)?;
+-    let root = crate::memory::roots::k64(fb, u64::from(slot_root(slot.index)))?;
++    let root = slot_root(slot.index);
+     let guest = crate::memory::roots::entry_field(fb, table, root, crate::memory::roots::GUEST)?;
+     let bind =
+         crate::memory::roots::entry_field(fb, table, root, crate::memory::roots::BIND_OFFSET)?;
+-    let base = fb.binary(crate::spirv::ir::BinOp::IAdd, guest, bind)?;
++    let base = psb::address_add(fb, guest, bind)?;
++    if fb.module().pair_addresses {
++        return Ok(base);
++    }
+     let u32_ = fb.module().ty(SType::Int {
+         width: 32,
+         signed: false,
+@@ -1855,9 +1860,13 @@ fn select_access(
+     m: &mut Meter,
+ ) -> Result<Access, Error> {
+     let (targets, null, blob) = blob_roots(cx, ptr, value.is_some(), m)?;
+-    let align = align.map_or(1, |a| a.bytes());
+-    let proven = cx.memory.proven_align(cx.entry, ptr);
+-    let leaf = leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?;
++    let leaf = if value.is_some_and(|v| pointer::is_pointer_int(cx, v)) {
++        pointer::address_leaf(cx, ty, align)?
++    } else {
++        let align = align.map_or(1, |a| a.bytes());
++        let proven = cx.memory.proven_align(cx.entry, ptr);
++        leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?
++    };
+     access_with_leaf(cx, (ptr, value), leaf, targets, (null, blob, speculative))
+ }
+ 
+diff --git a/crates/metal2vulkan/src/lower/access/object.rs b/crates/metal2vulkan/src/lower/access/object.rs
+index c905105f96e02e353b8b368eee2cbdf66e653bd6..e93df70a39815e2e52f868280c1b5be6ab983150 100644
+--- a/crates/metal2vulkan/src/lower/access/object.rs
++++ b/crates/metal2vulkan/src/lower/access/object.rs
+@@ -150,7 +150,11 @@ pub fn plan_objects(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
+ pub fn lowered_pointer(cx: &SelectCx<'_>, v: Value) -> Option<DemoteTy> {
+     match v {
+         Value::Inst(i) if cx.families.access.objects.contains(&i) => {
+-            Some(DemoteTy::Scalar(ScalarTy::Int { bits: 64 }))
++            Some(if super::psb::pair_addresses(cx.profile) {
++                DemoteTy::Address
++            } else {
++                DemoteTy::Scalar(ScalarTy::Int { bits: 64 })
++            })
+         }
+         _ => None,
+     }
+diff --git a/crates/metal2vulkan/src/lower/access/pointer.rs b/crates/metal2vulkan/src/lower/access/pointer.rs
+index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea70c40399 100644
+--- a/crates/metal2vulkan/src/lower/access/pointer.rs
++++ b/crates/metal2vulkan/src/lower/access/pointer.rs
+@@ -53,9 +53,10 @@
+ use std::borrow::Cow;
+ 
+ use crate::air::ir::{
+-    Align, CastOp, Const, Inst, InstId, InstKind, IntPredicate, Type, TypeId, Value, ValueId,
++    Align, BinOp as AirBin, CastOp, Const, Inst, InstId, InstKind, IntPredicate, Type, TypeId,
++    Value, ValueId,
+ };
+-use crate::budget::Meter;
++use crate::budget::{tree_bytes, Meter};
+ use crate::error::{AccessCause, Error, Feature, Unsupported};
+ use crate::lower::arith::{Form, Held};
+ use crate::lower::emit::{EmitCx, SlotMemo};
+@@ -421,17 +422,134 @@ fn static_escape(cx: &SelectCx<'_>, v: Value) -> Result<Option<Kind>, Error> {
+     })
+ }
+ 
++pub(crate) fn plan_int_words(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
++    if !psb::pair_addresses(cx.profile) {
++        return Ok(());
++    }
++    let bytes = tree_bytes(1, std::mem::size_of::<InstId>());
++    let types = cx.entry.module.types();
++    let cell_bits = &cx.families.access.cell_bits;
++    let mut pointers = std::collections::BTreeSet::new();
++    let mut shifts = std::collections::BTreeSet::new();
++    for (id, inst) in cx.body.insts.iter() {
++        m.tick(1)?;
++        if let InstKind::Cast {
++            op: CastOp::PtrToInt,
++            v,
++        } = inst.kind
++        {
++            if buffer_space(cx, v)
++                && matches!(types.get(inst.ty), Some(Type::Int(64)))
++                && !cell_bits.contains(&id)
++            {
++                m.charge(bytes)?;
++                pointers.insert(id);
++            }
++        }
++    }
++    let shift_source = |inst: &Inst| match inst.kind {
++        InstKind::BinOp {
++            op: AirBin::LShr,
++            a: Value::Inst(src),
++            b,
++            ..
++        } if super::const_index(cx, b) == Some(32) => Some(src),
++        _ => None,
++    };
++    for (id, inst) in cx.body.insts.iter() {
++        m.tick(1)?;
++        if shift_source(inst).is_some_and(|src| pointers.contains(&src)) {
++            m.charge(bytes)?;
++            shifts.insert(id);
++        }
++    }
++    let truncates = |inst: &Inst| {
++        matches!(
++            inst.kind,
++            InstKind::Cast {
++                op: CastOp::Trunc,
++                ..
++            }
++        ) && matches!(types.get(inst.ty), Some(Type::Int(1..=32)))
++    };
++    for inst in cx.body.insts.values() {
++        m.tick(1)?;
++        if !truncates(inst) {
++            inst.kind.for_each_value(|v| {
++                if let Value::Inst(id) = v {
++                    if shifts.remove(&id) {
++                        m.release(bytes);
++                    }
++                }
++            });
++        }
++    }
++    for (id, inst) in cx.body.insts.iter() {
++        m.tick(1)?;
++        let stores_address = matches!(
++            inst.kind,
++            InstKind::Store {
++                ptr,
++                volatile: false,
++                atomic: None,
++                ..
++            } if buffer_space(cx, ptr)
++        );
++        if !truncates(inst) && !shifts.contains(&id) && !stores_address {
++            inst.kind.for_each_value(|v| {
++                if let Value::Inst(id) = v {
++                    if pointers.remove(&id) {
++                        m.release(bytes);
++                    }
++                }
++            });
++        }
++    }
++    shifts.retain(|id| {
++        let keep = cx
++            .body
++            .insts
++            .get(*id)
++            .and_then(shift_source)
++            .is_some_and(|src| pointers.contains(&src));
++        if !keep {
++            m.release(bytes);
++        }
++        keep
++    });
++    cx.families.access.pointer_ints = pointers;
++    cx.families.access.pointer_high_words = shifts;
++    Ok(())
++}
++
++pub(crate) fn is_pointer_int(cx: &SelectCx<'_>, v: Value) -> bool {
++    matches!(v, Value::Inst(id) if cx.families.access.pointer_ints.contains(&id))
++}
++
++pub(crate) fn is_high_word(cx: &SelectCx<'_>, v: Value) -> bool {
++    matches!(v, Value::Inst(id) if cx.families.access.pointer_high_words.contains(&id))
++}
++
+ /// The 8-byte leaf of a stored Metal address of AIR pointer type `ty` (a `u64`).
+-fn address_leaf(cx: &SelectCx<'_>, ty: TypeId, align: Option<Align>) -> Result<Leaf, Error> {
++pub(super) fn address_leaf(
++    cx: &SelectCx<'_>,
++    ty: TypeId,
++    align: Option<Align>,
++) -> Result<Leaf, Error> {
+     if cx.memory.layouts.store_size(ty) != Some(8) {
+         return Err(refuse(AccessCause::PointerSize));
+     }
++    let (bits, lanes) = if psb::pair_addresses(cx.profile) {
++        (32, 2)
++    } else {
++        (64, 1)
++    };
+     let held = Held::Int {
+-        bits: 64,
+-        container: 64,
++        bits,
++        container: bits,
+     };
+     Ok(Leaf {
+-        form: Form { held, lanes: 1 },
++        form: Form { held, lanes },
+         bytes: 8,
+         path: if align.map_or(1, |a| a.bytes()) >= 4 {
+             Path::Aligned
+@@ -509,6 +627,9 @@ pub fn select(
+                 Some(Type::Int(b @ 1..=64)) => *b,
+                 _ => return Err(refuse(AccessCause::PointerInteger)),
+             };
++            if bits > 32 && !is_pointer_int(cx, Value::Inst(at)) {
++                psb::require_int64(cx.profile)?;
++            }
+             Ok(Some(PointerValue::ToInt {
+                 of: address(cx, *v, &k, m)?,
+                 bits,
+@@ -534,7 +655,7 @@ pub fn select(
+ /// or `None` for another representation.
+ pub fn null_value(fb: &mut FunctionBuilder<'_>, ty: &DemoteTy) -> BResult<Option<SValue>> {
+     if *ty == DemoteTy::Address {
+-        return super::psb::k64(fb, 0).map(Some);
++        return psb::address_const(fb, 0).map(Some);
+     }
+     // A fat pointer `(root, offset)`.
+     let (width, len) = match ty {
+@@ -660,8 +781,7 @@ fn biased(cx: &EmitCx<'_>) -> bool {
+ }
+ 
+ /// Buffer slot `slot`'s `SlotGuestBase` word (a `uvec2`, low word first) as a `u64`.
+-fn slot_word(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, slot: SlotRef) -> BResult<SValue> {
+-    let v = cx.push_field(fb, PushField::SlotGuestBase(slot))?;
++pub(super) fn integer_address(fb: &mut FunctionBuilder<'_>, v: SValue) -> BResult<SValue> {
+     let u64_ = fb.module().ty(SType::Int {
+         width: 64,
+         signed: false,
+@@ -675,7 +795,7 @@ fn slot_word(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, slot: SlotRef) -
+ /// the low word with the carry into the high word (`psb::add_slot_offset`). Made once, before the
+ /// body ([`make_ahead`]). What a pointer compare, a converted or stored pointer, and an access
+ /// from the word below it read.
+-pub(super) fn slot_address(
++pub(super) fn slot_memory_address(
+     cx: &mut EmitCx<'_>,
+     fb: &mut FunctionBuilder<'_>,
+     slot: SlotRef,
+@@ -685,7 +805,14 @@ pub(super) fn slot_address(
+         return Ok(address);
+     }
+     let address = match biased(cx) {
+-        false => slot_word(cx, fb, slot)?,
++        false => {
++            let words = cx.push_field(fb, PushField::SlotGuestBase(slot))?;
++            if fb.module().pair_addresses {
++                words
++            } else {
++                integer_address(fb, words)?
++            }
++        }
+         true => {
+             let base = direct_base(cx, fb, slot)?;
+             let bias = k32(fb, super::SLOT_ADDRESS_BIAS as u32)?;
+@@ -696,7 +823,7 @@ pub(super) fn slot_address(
+     Ok(address)
+ }
+ 
+-/// Make buffer slot `slot`'s direct base ([`direct_base`]) and Metal address ([`slot_address`])
++/// Make buffer slot `slot`'s direct base ([`direct_base`]) and Metal address ([`slot_memory_address`])
+ /// in the open block, where every later block recalls them: `EmitCx::load_push_fields` makes them
+ /// in the function's first block, before the body, so no application of a function the body
+ /// repeats makes them inside itself.
+@@ -706,7 +833,7 @@ pub(crate) fn make_ahead(
+     slot: SlotRef,
+ ) -> BResult<()> {
+     direct_base(cx, fb, slot)?;
+-    slot_address(cx, fb, slot)?;
++    slot_memory_address(cx, fb, slot)?;
+     Ok(())
+ }
+ 
+@@ -764,7 +891,7 @@ fn window_start(cx: &mut EmitCx<'_>, slot: usize) -> BResult<(SlotRef, i64)> {
+ /// The Metal address of `a` (a `u64`) in the open block.
+ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) -> BResult<SValue> {
+     match a {
+-        Addr::Null => k64(fb, 0),
++        Addr::Null => psb::address_const(fb, 0),
+         // A wide pointer is the address it holds.
+         Addr::Wide(p) => cx.operand(fb, *p),
+         Addr::Static(s) => {
+@@ -778,9 +905,9 @@ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) ->
+             };
+             for &(slot, r) in &s.targets {
+                 let (slot, window) = window_start(cx, slot)?;
+-                let base = slot_address(cx, fb, slot)?;
++                let base = slot_memory_address(cx, fb, slot)?;
+                 let d = psb::displacement(fb, m, s.start.unwrap_or(window))?;
+-                let here = fb.binary(BinOp::IAdd, base, d)?;
++                let here = psb::address_add(fb, base, d)?;
+                 acc = Some(match acc {
+                     None => here,
+                     Some(prev) => {
+@@ -834,11 +961,7 @@ fn truncated(fb: &mut FunctionBuilder<'_>, x: SValue, bits: u8) -> BResult<SValu
+         let m = k64(fb, (1u64 << bits) - 1)?;
+         return fb.binary(BinOp::BitwiseAnd, x, m);
+     }
+-    let u32_ = fb.module().ty(SType::Int {
+-        width: 32,
+-        signed: false,
+-    })?;
+-    let low = fb.convert(ConvOp::UConvert, x, u32_)?;
++    let low = psb::low_word(fb, x)?;
+     match bits {
+         1 => {
+             let one = k32(fb, 1)?;
+@@ -888,7 +1011,7 @@ pub fn emit(
+         PointerValue::CompareAddresses { pred, a, b } => {
+             let x = emit_address(cx, fb, a)?;
+             let y = emit_address(cx, fb, b)?;
+-            fb.binary(predicate_op(*pred), x, y)?
++            psb::address_cmp(fb, predicate_op(*pred), x, y)?
+         }
+         PointerValue::ToInt { of, bits } => {
+             let a = emit_address(cx, fb, of)?;
+diff --git a/crates/metal2vulkan/src/lower/access/psb.rs b/crates/metal2vulkan/src/lower/access/psb.rs
+index 23d6a38dc7aa330f1303cc2aed777b8aaddebd9d..1b5cbc5629b8f1ebcf5837353f02751c06bc2b1e 100644
+--- a/crates/metal2vulkan/src/lower/access/psb.rs
++++ b/crates/metal2vulkan/src/lower/access/psb.rs
+@@ -45,9 +45,10 @@
+ //! ([`PsbMem`]'s `sixteen`).
+ 
+ use super::SLOT_ADDRESS_BIAS;
+-use crate::device::DeviceProfile;
++use crate::device::{DeviceProfile, VkFeature};
++use crate::error::{Capability, Error, Feature, Unsupported};
+ use crate::memory::leaf::{k32, u32_op, Units, WordMem, WordOps};
+-use crate::spirv::builder::FunctionBuilder;
++use crate::spirv::builder::{FunctionBuilder, ModuleBuilder};
+ use crate::spirv::error::BResult;
+ use crate::spirv::ids::{TypeId, Value};
+ use crate::spirv::ir::{
+@@ -61,6 +62,36 @@ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
+     })
+ }
+ 
++pub(crate) fn pair_addresses(profile: &DeviceProfile) -> bool {
++    !profile
++        .fields()
++        .enabled
++        .features
++        .contains(&VkFeature::ShaderInt64)
++}
++
++pub(super) fn require_int64(profile: &DeviceProfile) -> Result<(), Error> {
++    if pair_addresses(profile) {
++        return Err(Unsupported::needs(
++            Feature::Int64,
++            Capability::Feature(VkFeature::ShaderInt64),
++        )
++        .into());
++    }
++    Ok(())
++}
++
++pub(crate) fn address_type(mb: &mut ModuleBuilder, pair: bool, u32_: TypeId) -> BResult<TypeId> {
++    if pair {
++        mb.ty(Type::Vector { elem: u32_, len: 2 })
++    } else {
++        mb.ty(Type::Int {
++            width: 64,
++            signed: false,
++        })
++    }
++}
++
+ /// A `u64` as its two `u32` words, low word first.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct Pair {
+@@ -76,6 +107,224 @@ pub fn split(fb: &mut FunctionBuilder<'_>, x: Value) -> BResult<Pair> {
+     })
+ }
+ 
++pub(crate) fn join(fb: &mut FunctionBuilder<'_>, Pair { lo, hi }: Pair) -> BResult<Value> {
++    let u32_ = fb.uint_ty(32)?;
++    let ty = fb.module().ty(Type::Vector { elem: u32_, len: 2 })?;
++    fb.composite_construct(ty, &[lo, hi])
++}
++
++pub(crate) fn nonzero(fb: &mut FunctionBuilder<'_>, address: Value) -> BResult<Value> {
++    if is_pair(fb, address)? {
++        let Pair { lo, hi } = split(fb, address)?;
++        let bits = fb.binary(BinOp::BitwiseOr, lo, hi)?;
++        let zero = k32(fb, 0)?;
++        fb.binary(BinOp::INotEqual, bits, zero)
++    } else {
++        let zero = k64(fb, 0)?;
++        fb.binary(BinOp::INotEqual, address, zero)
++    }
++}
++
++pub(crate) fn pair_add(fb: &mut FunctionBuilder<'_>, base: Pair, delta: Pair) -> BResult<Pair> {
++    let sum = fb.binary(BinOp::IAddCarry, base.lo, delta.lo)?;
++    let lo = fb.composite_extract(sum, &[0])?;
++    let carry = fb.composite_extract(sum, &[1])?;
++    let hi = fb.binary(BinOp::IAdd, base.hi, carry)?;
++    let hi = fb.binary(BinOp::IAdd, hi, delta.hi)?;
++    Ok(Pair { lo, hi })
++}
++
++pub(crate) fn is_pair(fb: &mut FunctionBuilder<'_>, address: Value) -> BResult<bool> {
++    let ty = fb.value_ty(address)?;
++    Ok(matches!(fb.module().types().get(ty)?, Type::Vector { .. }))
++}
++
++pub(crate) fn add_scaled(
++    fb: &mut FunctionBuilder<'_>,
++    base: Value,
++    index: Value,
++    scale: u32,
++    adjustment: i32,
++) -> BResult<Value> {
++    let base = split(fb, base)?;
++    let scale = k32(fb, scale)?;
++    let offset = product_words(fb, index, scale)?;
++    let sum = pair_add(fb, base, offset)?;
++    let sum = if adjustment == 0 {
++        sum
++    } else {
++        let lo = k32(fb, adjustment as u32)?;
++        let hi = k32(fb, (adjustment >> 31) as u32)?;
++        pair_add(fb, sum, Pair { lo, hi })?
++    };
++    join(fb, sum)
++}
++
++fn product_words(fb: &mut FunctionBuilder<'_>, a: Value, b: Value) -> BResult<Pair> {
++    let product = fb.binary(BinOp::UMulExtended, a, b)?;
++    Ok(Pair {
++        lo: fb.composite_extract(product, &[0])?,
++        hi: fb.composite_extract(product, &[1])?,
++    })
++}
++
++pub(crate) fn address_add(fb: &mut FunctionBuilder<'_>, a: Value, b: Value) -> BResult<Value> {
++    if !is_pair(fb, a)? {
++        return fb.binary(BinOp::IAdd, a, b);
++    }
++    let a = split(fb, a)?;
++    let b = split(fb, b)?;
++    let sum = pair_add(fb, a, b)?;
++    join(fb, sum)
++}
++
++pub(crate) fn address_const(fb: &mut FunctionBuilder<'_>, value: u64) -> BResult<Value> {
++    if !fb.module().pair_addresses {
++        return k64(fb, value);
++    }
++    let lo = k32(fb, value as u32)?;
++    let hi = k32(fb, (value >> 32) as u32)?;
++    join(fb, Pair { lo, hi })
++}
++
++pub(crate) fn add_product(
++    fb: &mut FunctionBuilder<'_>,
++    base: Value,
++    a: Value,
++    b: Value,
++) -> BResult<Value> {
++    if !is_pair(fb, base)? {
++        let ty = u64_ty(fb)?;
++        let a = fb.convert(ConvOp::UConvert, a, ty)?;
++        let b = fb.convert(ConvOp::UConvert, b, ty)?;
++        let delta = fb.binary(BinOp::IMul, a, b)?;
++        return fb.binary(BinOp::IAdd, base, delta);
++    }
++    let base = split(fb, base)?;
++    let delta = product_words(fb, a, b)?;
++    let sum = pair_add(fb, base, delta)?;
++    join(fb, sum)
++}
++
++pub(crate) fn address_cmp(
++    fb: &mut FunctionBuilder<'_>,
++    op: BinOp,
++    x: Value,
++    y: Value,
++) -> BResult<Value> {
++    if !is_pair(fb, x)? {
++        return fb.binary(op, x, y);
++    }
++    let x = split(fb, x)?;
++    let y = split(fb, y)?;
++    let hi_eq = fb.binary(BinOp::IEqual, x.hi, y.hi)?;
++    let (hi_op, lo_op) = match op {
++        BinOp::IEqual => {
++            let lo_eq = fb.binary(op, x.lo, y.lo)?;
++            return fb.binary(BinOp::LogicalAnd, hi_eq, lo_eq);
++        }
++        BinOp::INotEqual => {
++            let hi_ne = fb.binary(op, x.hi, y.hi)?;
++            let lo_ne = fb.binary(op, x.lo, y.lo)?;
++            return fb.binary(BinOp::LogicalOr, hi_ne, lo_ne);
++        }
++        BinOp::UGreaterThan | BinOp::UGreaterThanEqual => (BinOp::UGreaterThan, op),
++        BinOp::ULessThan | BinOp::ULessThanEqual => (BinOp::ULessThan, op),
++        BinOp::SGreaterThan => (op, BinOp::UGreaterThan),
++        BinOp::SGreaterThanEqual => (BinOp::SGreaterThan, BinOp::UGreaterThanEqual),
++        BinOp::SLessThan => (op, BinOp::ULessThan),
++        BinOp::SLessThanEqual => (BinOp::SLessThan, BinOp::ULessThanEqual),
++        _ => unreachable!("not an address comparison"),
++    };
++    let hi = fb.binary(hi_op, x.hi, y.hi)?;
++    let lo = fb.binary(lo_op, x.lo, y.lo)?;
++    let matched = fb.binary(BinOp::LogicalAnd, hi_eq, lo)?;
++    fb.binary(BinOp::LogicalOr, hi, matched)
++}
++
++pub(crate) fn scale_displacement(
++    fb: &mut FunctionBuilder<'_>,
++    value: Value,
++    scale: u64,
++) -> BResult<Value> {
++    if !is_pair(fb, value)? {
++        let scale = k64(fb, scale)?;
++        return fb.binary(BinOp::IMul, value, scale);
++    }
++    let value = split(fb, value)?;
++    let lo_scale = k32(fb, scale as u32)?;
++    let product = multiply_word(fb, value, lo_scale)?;
++    if scale >> 32 == 0 {
++        return join(fb, product);
++    }
++    let hi_scale = k32(fb, (scale >> 32) as u32)?;
++    let Pair { lo, hi } = product;
++    let upper_scale = fb.binary(BinOp::IMul, value.lo, hi_scale)?;
++    let hi = fb.binary(BinOp::IAdd, hi, upper_scale)?;
++    join(fb, Pair { lo, hi })
++}
++
++pub(crate) fn multiply_word(
++    fb: &mut FunctionBuilder<'_>,
++    value: Pair,
++    scale: Value,
++) -> BResult<Pair> {
++    let Pair { lo, hi } = product_words(fb, value.lo, scale)?;
++    let upper = fb.binary(BinOp::IMul, value.hi, scale)?;
++    let hi = fb.binary(BinOp::IAdd, hi, upper)?;
++    Ok(Pair { lo, hi })
++}
++
++pub(crate) fn low_word(fb: &mut FunctionBuilder<'_>, address: Value) -> BResult<Value> {
++    if is_pair(fb, address)? {
++        return fb.composite_extract(address, &[0]);
++    }
++    let ty = fb.uint_ty(32)?;
++    fb.convert(ConvOp::UConvert, address, ty)
++}
++
++pub(crate) fn address_sub(fb: &mut FunctionBuilder<'_>, a: Value, b: Value) -> BResult<Value> {
++    if !is_pair(fb, a)? {
++        return fb.binary(BinOp::ISub, a, b);
++    }
++    let a = split(fb, a)?;
++    let b = split(fb, b)?;
++    let lo = fb.binary(BinOp::ISub, a.lo, b.lo)?;
++    let borrow = fb.binary(BinOp::ULessThan, a.lo, b.lo)?;
++    let one = k32(fb, 1)?;
++    let zero = k32(fb, 0)?;
++    let borrow = fb.select(borrow, one, zero)?;
++    let hi = fb.binary(BinOp::ISub, a.hi, b.hi)?;
++    let hi = fb.binary(BinOp::ISub, hi, borrow)?;
++    join(fb, Pair { lo, hi })
++}
++
++pub(crate) fn add_u32(fb: &mut FunctionBuilder<'_>, base: Value, offset: Value) -> BResult<Value> {
++    if is_pair(fb, base)? {
++        let base = split(fb, base)?;
++        let sum = add_offset_words(fb, base, offset)?;
++        join(fb, sum)
++    } else {
++        let ty = u64_ty(fb)?;
++        let offset = fb.convert(ConvOp::UConvert, offset, ty)?;
++        fb.binary(BinOp::IAdd, base, offset)
++    }
++}
++
++pub(crate) fn add_constant(
++    fb: &mut FunctionBuilder<'_>,
++    base: Value,
++    offset: u32,
++) -> BResult<Value> {
++    if is_pair(fb, base)? {
++        let offset = k32(fb, offset)?;
++        add_u32(fb, base, offset)
++    } else {
++        let offset = k64(fb, u64::from(offset))?;
++        fb.binary(BinOp::IAdd, base, offset)
++    }
++}
++
+ /// A device address as a `u64`: `base` (its low and high words) plus the `u32` `offset` read as
+ /// unsigned, added to the low word with the carry into the high word, so no 64-bit add takes a
+ /// constant. One `OpIAddCarry`, its two words, one add of the carry, and the words joined.
+@@ -84,18 +333,21 @@ pub(super) fn add_slot_offset(
+     base: Pair,
+     offset: Value,
+ ) -> BResult<Value> {
++    let sum = add_offset_words(fb, base, offset)?;
++    let words = join(fb, sum)?;
++    if fb.module().pair_addresses {
++        return Ok(words);
++    }
++    let address = u64_ty(fb)?;
++    fb.convert(ConvOp::Bitcast, words, address)
++}
++
++fn add_offset_words(fb: &mut FunctionBuilder<'_>, base: Pair, offset: Value) -> BResult<Pair> {
+     let sum = fb.binary(BinOp::IAddCarry, base.lo, offset)?;
+     let lo = fb.composite_extract(sum, &[0])?;
+     let carry = fb.composite_extract(sum, &[1])?;
+     let hi = fb.binary(BinOp::IAdd, base.hi, carry)?;
+-    let u32_ = fb.module().ty(Type::Int {
+-        width: 32,
+-        signed: false,
+-    })?;
+-    let uvec2 = fb.module().ty(Type::Vector { elem: u32_, len: 2 })?;
+-    let words = fb.composite_construct(uvec2, &[lo, hi])?;
+-    let address = u64_ty(fb)?;
+-    fb.convert(ConvOp::Bitcast, words, address)
++    Ok(Pair { lo, hi })
+ }
+ 
+ /// The most bytes a load reads at the zero range (`PushField::ZeroAddress`) where its check fails:
+@@ -118,6 +370,14 @@ pub fn k64(fb: &mut FunctionBuilder<'_>, v: u64) -> BResult<Value> {
+ /// below a byte and the byte's offset in it. A leaf of whole words reads only the word, and the
+ /// remainder's instructions are then removed as dead.
+ pub fn split_word(fb: &mut FunctionBuilder<'_>, x: Value) -> BResult<(Value, Value)> {
++    if is_pair(fb, x)? {
++        let Pair { lo, hi } = split(fb, x)?;
++        let mask = k32(fb, !3)?;
++        let three = k32(fb, 3)?;
++        let word = fb.binary(BinOp::BitwiseAnd, lo, mask)?;
++        let low = fb.binary(BinOp::BitwiseAnd, lo, three)?;
++        return Ok((join(fb, Pair { lo: word, hi })?, low));
++    }
+     let mask = k64(fb, !3)?;
+     let word = fb.binary(BinOp::BitwiseAnd, x, mask)?;
+     let three = k64(fb, 3)?;
+@@ -133,6 +393,12 @@ pub fn split_word(fb: &mut FunctionBuilder<'_>, x: Value) -> BResult<(Value, Val
+ /// static-root fat pointer stands for, in a slot whose window starts at `start` (module doc:
+ /// `start + zext((m − start) mod 2³²)`, wrapping).
+ pub fn displacement(fb: &mut FunctionBuilder<'_>, m: Value, start: i64) -> BResult<Value> {
++    if fb.module().pair_addresses {
++        let low = k32(fb, start as u32)?;
++        let rel = fb.binary(BinOp::ISub, m, low)?;
++        let start = address_const(fb, start as u64)?;
++        return add_u32(fb, start, rel);
++    }
+     let u64_ = u64_ty(fb)?;
+     if start == 0 {
+         return fb.convert(ConvOp::UConvert, m, u64_);
+@@ -194,9 +460,17 @@ enum Reach {
+ /// 4-aligned: the word below the access and the byte offset in it come from the sum. The check,
+ /// where the access takes one, is `emit::prepare`'s ([`in_buffer`]).
+ pub fn prepare_at(fb: &mut FunctionBuilder<'_>, address: Value, m: Value) -> BResult<PsbAccess> {
+-    let u64_ = u64_ty(fb)?;
+-    let disp = fb.convert(ConvOp::SConvert, m, u64_)?;
+-    let at = fb.binary(BinOp::IAdd, address, disp)?;
++    let at = if is_pair(fb, address)? {
++        let base = split(fb, address)?;
++        let shift = k32(fb, 31)?;
++        let hi = fb.binary(BinOp::ShiftRightArithmetic, m, shift)?;
++        let sum = pair_add(fb, base, Pair { lo: m, hi })?;
++        join(fb, sum)?
++    } else {
++        let u64_ = u64_ty(fb)?;
++        let disp = fb.convert(ConvOp::SConvert, m, u64_)?;
++        fb.binary(BinOp::IAdd, address, disp)?
++    };
+     let (base, low) = split_word(fb, at)?;
+     Ok(PsbAccess {
+         mem: PsbMem {
+@@ -348,6 +622,10 @@ impl PsbMem {
+     ) -> BResult<Value> {
+         match self.reach {
+             Reach::Rounded => {
++                if is_pair(fb, self.base)? {
++                    let addr = add_scaled(fb, self.base, index, bytes, 0)?;
++                    return self.place(fb, addr, ty, load);
++                }
+                 let u64_ = u64_ty(fb)?;
+                 let i = fb.convert(ConvOp::UConvert, index, u64_)?;
+                 let d = match bytes {
+@@ -363,9 +641,7 @@ impl PsbMem {
+             Reach::Below => {
+                 let shift = k32(fb, bytes.trailing_zeros())?;
+                 let at = u32_op(fb, BinOp::ShiftLeftLogical, index, shift)?;
+-                let u64_ = u64_ty(fb)?;
+-                let d = fb.convert(ConvOp::UConvert, at, u64_)?;
+-                let addr = fb.binary(BinOp::IAdd, self.base, d)?;
++                let addr = add_u32(fb, self.base, at)?;
+                 self.place(fb, addr, ty, load)
+             }
+             Reach::Direct(_, base) => {
+@@ -449,10 +725,7 @@ impl PsbMem {
+             Reach::Rounded | Reach::Below => {
+                 let addr = match at {
+                     0 => self.base,
+-                    at => {
+-                        let d = k64(fb, u64::from(at))?;
+-                        fb.binary(BinOp::IAdd, self.base, d)?
+-                    }
++                    at => add_constant(fb, self.base, at)?,
+                 };
+                 Ok((self.place(fb, addr, pointee, load)?, 4))
+             }
+@@ -598,11 +871,12 @@ impl WordMem for PsbMem {
+         let low = match self.reach {
+             Reach::Direct(_, base) => u32_op(fb, BinOp::IAdd, base.lo, off)?,
+             Reach::Rounded | Reach::Below => {
+-                let u32_ = fb.module().ty(Type::Int {
+-                    width: 32,
+-                    signed: false,
+-                })?;
+-                let lo = fb.convert(ConvOp::UConvert, self.base, u32_)?;
++                let lo = if is_pair(fb, self.base)? {
++                    split(fb, self.base)?.lo
++                } else {
++                    let u32_ = fb.uint_ty(32)?;
++                    fb.convert(ConvOp::UConvert, self.base, u32_)?
++                };
+                 u32_op(fb, BinOp::IAdd, lo, off)?
+             }
+         };
+@@ -624,11 +898,7 @@ impl WordMem for PsbMem {
+                 let biased = u32_op(fb, BinOp::IAdd, x, bias)?;
+                 add_slot_offset(fb, base, biased)?
+             }
+-            Reach::Rounded | Reach::Below => {
+-                let u64_ = u64_ty(fb)?;
+-                let d = fb.convert(ConvOp::UConvert, off, u64_)?;
+-                fb.binary(BinOp::IAdd, self.base, d)?
+-            }
++            Reach::Rounded | Reach::Below => add_u32(fb, self.base, off)?,
+         };
+         let ty = fb.value_ty(value)?;
+         let p = self.place(fb, addr, ty, false)?;
+diff --git a/crates/metal2vulkan/src/lower/access/pulled.rs b/crates/metal2vulkan/src/lower/access/pulled.rs
+index 96e3c0fbb2665d511639556d8267dcf7e888ae80..559018388431ea2e88af1ea77a7088539b611ce0 100644
+--- a/crates/metal2vulkan/src/lower/access/pulled.rs
++++ b/crates/metal2vulkan/src/lower/access/pulled.rs
+@@ -255,7 +255,7 @@ fn source(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, buffer: u32) -> BRe
+         return Err(cx.fail(format!("source buffer {slot:?} is no device address")));
+     }
+     let checked = access.variable.contains(&slot);
+-    let address = super::pointer::slot_address(cx, fb, slot)?;
++    let address = super::pointer::slot_memory_address(cx, fb, slot)?;
+     let check = match checked {
+         true => Some((slot, cx.push_field(fb, PushField::ZeroAddress)?)),
+         false => None,
+diff --git a/crates/metal2vulkan/src/lower/access/table.rs b/crates/metal2vulkan/src/lower/access/table.rs
+index 46a621fbe9ebbbb3276028fa97627516f071771f..d37ced82f2472671ead46a793c4020d99a8d6474 100644
+--- a/crates/metal2vulkan/src/lower/access/table.rs
++++ b/crates/metal2vulkan/src/lower/access/table.rs
+@@ -14,7 +14,7 @@ use crate::pipeline::sym::{PushField, Stage};
+ use crate::spirv::builder::{FunctionBuilder, ModuleBuilder};
+ use crate::spirv::error::{BResult, BuildError, Dangling};
+ use crate::spirv::ids::{TypeId, Value};
+-use crate::spirv::ir::{BinOp, ConstBits, Constant, ConvOp, MemAccess, Type};
++use crate::spirv::ir::{ConstBits, Constant, ConvOp, MemAccess, Type};
+ 
+ /// Whether `stage`'s placement of `fields` spills into the `ArgumentTable` (`push::spills`), from
+ /// its push base in a device window of `bytes`.
+@@ -73,16 +73,7 @@ pub fn read_line(fb: &mut FunctionBuilder<'_>, block: Value, line: u32) -> BResu
+         signed: false,
+     })?;
+     let uvec4 = fb.module().ty(Type::Vector { elem: u32_, len: 4 })?;
+-    let u64_ = fb.module().ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+-    let offset = fb.module().constant(Constant::Scalar {
+-        ty: u64_,
+-        bits: ConstBits(u64::from(line * LINE)),
+-    })?;
+-    let offset = fb.module().const_value(offset)?;
+-    let at = fb.binary(BinOp::IAdd, block, offset)?;
++    let at = super::psb::add_constant(fb, block, line * LINE)?;
+     let place = fb.device_place_read_only(at, uvec4)?;
+     fb.load(
+         place,
+@@ -114,7 +105,7 @@ pub fn field_of_lines(
+         let v = line_of(lines, at)?;
+         fb.composite_extract(v, &[(at % LINE) / 4])
+     }
+-    let sh = push::shape(field);
++    let sh = push::shader_shape(field, fb.module().pair_addresses);
+     let ty = shape_type(fb.module(), sh)?;
+     match sh {
+         FieldShape::U32 => word(fb, lines, offset),
+diff --git a/crates/metal2vulkan/src/lower/arith/mod.rs b/crates/metal2vulkan/src/lower/arith/mod.rs
+index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0ebc7ac7533 100644
+--- a/crates/metal2vulkan/src/lower/arith/mod.rs
++++ b/crates/metal2vulkan/src/lower/arith/mod.rs
+@@ -207,6 +207,8 @@ pub enum ArithStrategy {
+         from: Form,
+         to: Form,
+     },
++    AddressHighWord,
++    AddressLowTrunc(Form),
+     Bitcast {
+         plan: BitcastPlan,
+         from: Form,
+@@ -404,7 +406,7 @@ impl FamilyStrategy for ArithStrategy {
+             S::Float { .. } | S::FNeg { .. } | S::FloatCompare { .. } => "arith.float",
+             S::FastDivide { .. } => FAST_DIVIDE,
+             S::NativeDivide { .. } => divide::NATIVE,
+-            S::Cast { .. } => "arith.cast",
++            S::Cast { .. } | S::AddressHighWord | S::AddressLowTrunc(_) => "arith.cast",
+             S::Bitcast {
+                 plan: BitcastPlan::Packed { .. },
+                 ..
+@@ -516,6 +518,8 @@ impl FamilyStrategy for ArithStrategy {
+             // The bits' two conversions, the operation, and the mask's and its types' share.
+             S::FNeg { .. } | S::Select => 8,
+             S::Cast { from, to, .. } => 64 + conversion_words(*from, *to),
++            S::AddressHighWord => 8,
++            S::AddressLowTrunc(_) => 64,
+             S::Bitcast {
+                 plan: BitcastPlan::Packed { .. } | BitcastPlan::Words { .. } | BitcastPlan::Lanes,
+                 from,
+@@ -1132,6 +1136,9 @@ pub fn select(
+     inst: &Inst,
+     m: &mut Meter,
+ ) -> Result<ArithStrategy, Error> {
++    if access::pointer::is_high_word(cx, Value::Inst(at)) {
++        return Ok(ArithStrategy::AddressHighWord);
++    }
+     if let InstKind::Cast {
+         op: CastOp::ZExt | CastOp::SExt,
+         ..
+@@ -1413,6 +1420,16 @@ fn select_in(
+     })
+ }
+ 
++fn address_word_form() -> Form {
++    Form {
++        held: Held::Int {
++            bits: 32,
++            container: 32,
++        },
++        lanes: 1,
++    }
++}
++
+ /// Select the cast `op` of `v`, instruction `inst`; with `chunk`, for one chunk (as
+ /// [`select_in`]).
+ fn select_cast(
+@@ -1422,7 +1439,16 @@ fn select_cast(
+     inst: &Inst,
+     chunk: Option<u8>,
+ ) -> Result<ArithStrategy, Error> {
+-    let from = form_in(cx, v, chunk)?;
++    if op == CastOp::Trunc && access::pointer::is_pointer_int(cx, v) {
++        return Ok(ArithStrategy::AddressLowTrunc(result_form_in(
++            cx, inst, chunk,
++        )?));
++    }
++    let from = if op == CastOp::Trunc && access::pointer::is_high_word(cx, v) {
++        address_word_form()
++    } else {
++        form_in(cx, v, chunk)?
++    };
+     let to = result_form_in(cx, inst, chunk)?;
+     let kind = match op {
+         CastOp::Trunc => CastKind::Trunc,
+@@ -2569,6 +2595,8 @@ fn arity(s: &ArithStrategy) -> Option<usize> {
+         | S::Freeze(_)
+         | S::Convert { .. }
+         | S::Pack { .. }
++        | S::AddressHighWord
++        | S::AddressLowTrunc(_)
+         | S::ExtractConst(_)
+         | S::SinCos { .. }
+         | S::WordBitcast { .. }
+@@ -2688,6 +2716,11 @@ fn value(
+             let p = a(cx, 0)?;
+             ops::cast(fb, *kind, *from, *to, p)?
+         }
++        S::AddressHighWord => fb.composite_extract(a(cx, 0)?, &[1])?,
++        S::AddressLowTrunc(to) => {
++            let p = fb.composite_extract(a(cx, 0)?, &[0])?;
++            ops::cast(fb, CastKind::Trunc, address_word_form(), *to, p)?
++        }
+         S::Bitcast { plan, from, to } => {
+             let p = a(cx, 0)?;
+             ops::bitcast(fb, *plan, *from, *to, p)?
+diff --git a/crates/metal2vulkan/src/lower/dispatch.rs b/crates/metal2vulkan/src/lower/dispatch.rs
+index 28d98061e0dceba5ae7cb7ddc99da432c60a85d1..ed04bd2196a08994b79d8058494905525962f3e8 100644
+--- a/crates/metal2vulkan/src/lower/dispatch.rs
++++ b/crates/metal2vulkan/src/lower/dispatch.rs
+@@ -207,6 +207,7 @@ use crate::air::abi::{Builtin, ParamBinding, ParamRole};
+ use crate::air::ir::{ArgIdx, Value};
+ use crate::device::subgroup::{self, SimdClass, Tier};
+ use crate::error::{Error, Feature, LowerFamily, Unsupported};
++use crate::lower::access::psb::{self, Pair};
+ use crate::lower::arith;
+ use crate::lower::emit::EmitCx;
+ use crate::lower::select::{Plan, SelectCx};
+@@ -1388,6 +1389,9 @@ impl KernelDecl {
+         let group = fb.binary(BinOp::IAdd, group, wx?)?;
+         let first = fb.binary(BinOp::IMul, group, n)?;
+         let at = fb.binary(BinOp::IAdd, first, index)?;
++        if fb.module().pair_addresses {
++            return crate::lower::access::psb::add_scaled(fb, arena, at, slot_bytes, 0);
++        }
+         let u64_ = fb.module().ty(Type::Int {
+             width: 64,
+             signed: false,
+@@ -1940,14 +1944,6 @@ impl KernelDecl {
+         fb: &mut FunctionBuilder<'_>,
+         region: &mut RegionFn<'_>,
+     ) -> BResult<(SValue, SValue)> {
+-        let u64_ = fb.module().ty(Type::Int {
+-            width: 64,
+-            signed: false,
+-        })?;
+-        let u32_ = fb.module().ty(Type::Int {
+-            width: 32,
+-            signed: false,
+-        })?;
+         let wg = self.load(fb, self.workgroup_id)?;
+         let groups = self.load(fb, self.num_workgroups)?;
+         let lin = match self.call_threadgroups {
+@@ -1968,6 +1964,18 @@ impl KernelDecl {
+         let [wx, wy, wz] = part(fb, wg)?;
+         let [nx, ny, nz] = part(fb, groups)?;
+         let [gx, gy, gz] = part(fb, grid)?;
++        if fb.module().pair_addresses {
++            let group = Self::pair_grid_index(fb, [wx, wy, wz], [nx, ny])?;
++            let first = psb::multiply_word(fb, group, n)?;
++            let hi = Self::k(fb, 0)?;
++            let index = psb::pair_add(fb, first, Pair { lo: lin, hi })?;
++            return self.pair_grid_position(fb, index, [gx, gy, gz]);
++        }
++        let u64_ = fb.module().ty(Type::Int {
++            width: 64,
++            signed: false,
++        })?;
++        let u32_ = fb.uint_ty(32)?;
+         let w = |fb: &mut FunctionBuilder<'_>, v: SValue| fb.convert(ConvOp::UConvert, v, u64_);
+         let limit = fb.module().constant(Constant::Scalar {
+             ty: u64_,
+@@ -2062,6 +2070,34 @@ impl KernelDecl {
+         Ok((pos, inside))
+     }
+ 
++    fn pair_grid_index(
++        fb: &mut FunctionBuilder<'_>,
++        [x, y, z]: [SValue; 3],
++        [nx, ny]: [SValue; 2],
++    ) -> BResult<Pair> {
++        let hi = Self::k(fb, 0)?;
++        let row = psb::multiply_word(fb, Pair { lo: z, hi }, ny)?;
++        let row = psb::pair_add(fb, row, Pair { lo: y, hi })?;
++        let first = psb::multiply_word(fb, row, nx)?;
++        psb::pair_add(fb, first, Pair { lo: x, hi })
++    }
++
++    fn pair_grid_position(
++        &self,
++        fb: &mut FunctionBuilder<'_>,
++        index: Pair,
++        [cx, cy, cz]: [SValue; 3],
++    ) -> BResult<(SValue, SValue)> {
++        let (row_lo, row_hi, x) = Self::divmod_64_by_32(fb, [index.lo, index.hi], cx)?;
++        let (z, z_hi, y) = Self::divmod_64_by_32(fb, [row_lo, row_hi], cy)?;
++        let zero = Self::k(fb, 0)?;
++        let small = fb.binary(BinOp::IEqual, z_hi, zero)?;
++        let below = fb.binary(BinOp::ULessThan, z, cz)?;
++        let inside = fb.binary(BinOp::LogicalAnd, small, below)?;
++        let pos = fb.composite_construct(self.uvec3, &[x, y, z])?;
++        Ok((pos, inside))
++    }
++
+     /// The quotient (low word, high word) and remainder of the `u64` `n` (`[low, high]`) by the
+     /// `u32` `d` (not 0), in 32-bit operations: `hi / d` and `r = hi % d` (so `r < d`), then 32
+     /// restoring steps over the low word's bits, highest first, each `r = 2r + bit` and, when
+@@ -2153,6 +2189,26 @@ impl KernelDecl {
+         fb: &mut FunctionBuilder<'_>,
+         region: &mut RegionFn<'_>,
+     ) -> BResult<(SValue, SValue)> {
++        if fb.module().pair_addresses {
++            let wg = self.load(fb, self.workgroup_id)?;
++            let dispatched = self.load(fb, self.num_workgroups)?;
++            let [wx, wy, wz] = [0, 1, 2].map(|i| fb.composite_extract(wg, &[i]));
++            let [nx, ny, nz] = [0, 1, 2].map(|i| fb.composite_extract(dispatched, &[i]));
++            let [nx, ny, nz] = [nx?, ny?, nz?];
++            let mut index = Self::pair_grid_index(fb, [wx?, wy?, wz?], [nx, ny])?;
++            if let Some(draw) = self.draw_index {
++                let piece = fb.module().global_value(draw)?;
++                let piece = fb.load(piece, MemAccess::default())?;
++                let hi = Self::k(fb, 0)?;
++                let size = psb::multiply_word(fb, Pair { lo: nx, hi }, ny)?;
++                let size = psb::multiply_word(fb, size, nz)?;
++                let start = psb::multiply_word(fb, size, piece)?;
++                index = psb::pair_add(fb, index, start)?;
++            }
++            let counts = self.folded_counts(fb, region)?;
++            let [x, y, z] = [0, 1, 2].map(|i| fb.composite_extract(counts, &[i]));
++            return self.pair_grid_position(fb, index, [x?, y?, z?]);
++        }
+         let u64_ = fb.module().ty(Type::Int {
+             width: 64,
+             signed: false,
+@@ -2179,19 +2235,7 @@ impl KernelDecl {
+             let first = fb.binary(BinOp::IMul, piece, size)?;
+             index = fb.binary(BinOp::IAdd, index, first)?;
+         }
+-        let r = region(fb)?;
+-        let counts = match self.draw_index {
+-            Some(_) => {
+-                let runs = fb.composite_extract(r, &[0])?;
+-                fb.vector_shuffle(runs, runs, &[0, 1, 2])?
+-            }
+-            None => {
+-                let threads = fb.composite_extract(r, &[1])?;
+-                let threads = fb.vector_shuffle(threads, threads, &[0, 1, 2])?;
+-                let s = self.size3(fb)?;
+-                fb.binary(BinOp::UDiv, threads, s)?
+-            }
+-        };
++        let counts = self.folded_counts(fb, region)?;
+         let [cx, cy, cz] = [
+             wide(fb, counts, 0)?,
+             wide(fb, counts, 1)?,
+@@ -2214,6 +2258,21 @@ impl KernelDecl {
+         Ok((pos, inside))
+     }
+ 
++    fn folded_counts(
++        &self,
++        fb: &mut FunctionBuilder<'_>,
++        region: &mut RegionFn<'_>,
++    ) -> BResult<SValue> {
++        if self.draw_index.is_some() {
++            return self.object_counts(fb, region);
++        }
++        let r = region(fb)?;
++        let threads = fb.composite_extract(r, &[1])?;
++        let threads = fb.vector_shuffle(threads, threads, &[0, 1, 2])?;
++        let s = self.size3(fb)?;
++        fb.binary(BinOp::UDiv, threads, s)
++    }
++
+     /// A folded object function's group counts: its region's first `xyz`
+     /// (`access::object_region`, which reads them at the draw's `GroupCountsAddress`).
+     fn object_counts(
+diff --git a/crates/metal2vulkan/src/lower/dispatch/tests.rs b/crates/metal2vulkan/src/lower/dispatch/tests.rs
+index d98f312ca850398537ed435f6c8a227e323348d9..9ee6a0ea185fdee89a5aca7ec9e12cd7d852f9f8 100644
+--- a/crates/metal2vulkan/src/lower/dispatch/tests.rs
++++ b/crates/metal2vulkan/src/lower/dispatch/tests.rs
+@@ -49,7 +49,12 @@ fn plan(form: LocalSizeForm, multi_region: bool) -> DispatchPlan {
+ /// workgroup runs, `sx · sy · sz`, and each record begins with a word that is 1 where the
+ /// invocation is live ([`KernelDecl::live`]).
+ fn module(dp: &DispatchPlan) -> TypedModule {
++    grid_module(dp, false)
++}
++
++fn grid_module(dp: &DispatchPlan, pair: bool) -> TypedModule {
+     let mut mb = ModuleBuilder::new();
++    mb.pair_addresses = pair;
+     let decl = KernelDecl::declare(&mut mb, dp, &SpecDefaults::default()).expect("declare");
+     let u32_ = mb
+         .ty(Type::Int {
+@@ -176,6 +181,9 @@ fn module(dp: &DispatchPlan) -> TypedModule {
+         at = f.binary(BinOp::IAdd, at, one).expect("next");
+     }
+     for b in KernelBuiltin::ALL {
++        if dp.flat_grid && !decl.flat_reads(b) {
++            continue;
++        }
+         let v = decl.value(f, b, &mut region).expect("value");
+         let parts: Vec<SValue> = if b.is_vector() {
+             (0..3).map(|i| c(f, v, i)).collect()
+@@ -866,6 +874,21 @@ fn derivation_modules_are_valid() {
+     }
+ }
+ 
++#[test]
++fn generated_grid_offsets_do_not_require_shader_int64() {
++    let profile = crate::pipeline::testing::profile("runtime-floor").expect("profile");
++    assert!(psb::pair_addresses(&profile));
++    for flat in [false, true] {
++        let mut dp = plan(LocalSizeForm::Spec, true);
++        dp.flat_grid = flat;
++        dp.folded_groups = !flat;
++        let words = assert_valid(grid_module(&dp, true), &profile);
++        let text = crate::spirv::testing::spirv_dis(&words);
++        assert!(text.contains("OpIAddCarry"), "{text}");
++        assert!(!text.contains("OpCapability Int64"), "{text}");
++    }
++}
++
+ /// The flat variant's 64-bit arm divides a `u64` by a `u32` in 32-bit operations
+ /// ([`KernelDecl::divmod_64_by_32`]): on the CPU interpreter its quotient and remainder are Rust's
+ /// for dividends at and around every power-of-two boundary of interest (2^16, 2^32, 2^58, 2^63,
+diff --git a/crates/metal2vulkan/src/lower/emit.rs b/crates/metal2vulkan/src/lower/emit.rs
+index 1b61a624f74f5fd07c00a49dd5ef46dae21b7950..8826d7098b4fb94be3994ecc722eeb6e739e1c0b 100644
+--- a/crates/metal2vulkan/src/lower/emit.rs
++++ b/crates/metal2vulkan/src/lower/emit.rs
+@@ -99,6 +99,7 @@ pub struct Declared {
+ /// Declare the plan's module-scope objects: the access family's views, the push block, then
+ /// every other family's objects.
+ fn declare(mb: &mut ModuleBuilder, plan: &Plan) -> BResult<Declared> {
++    mb.pair_addresses = plan.pair_addresses;
+     // Before any instruction: every `half` rounding's quantize the device's form.
+     mb.set_quantize_form(plan.families.arith.quantize);
+     mb.set_native_half(plan.families.arith.native_half);
+@@ -115,7 +116,7 @@ fn declare(mb: &mut ModuleBuilder, plan: &Plan) -> BResult<Declared> {
+         let PushLoc::Push { offset } = f.loc else {
+             continue;
+         };
+-        let ty = match crate::lower::push::shape(f.field) {
++        let ty = match crate::lower::push::shader_shape(f.field, mb.pair_addresses) {
+             crate::lower::push::FieldShape::U32 => u32_,
+             // Interned only when placed: a 64-bit type requires `shaderInt64`.
+             crate::lower::push::FieldShape::U64 => mb.ty(Type::Int {
+@@ -277,7 +278,7 @@ pub(crate) enum SlotMemo {
+     /// The slot's address less `SLOT_ADDRESS_BIAS`, the base a direct access adds its biased
+     /// offset to (`access::pointer::direct_base`): its low (`false`) or high (`true`) word.
+     DirectBase(SlotRef, bool),
+-    /// The slot's Metal address, a `u64` (`access::pointer::slot_address`).
++    /// The slot's Metal address (`access::pointer::slot_memory_address`).
+     Address(SlotRef),
+ }
+ 
+diff --git a/crates/metal2vulkan/src/lower/push.rs b/crates/metal2vulkan/src/lower/push.rs
+index a83610d0a590144b461d29d138d106f3fc9c70e7..4f9b8f1fca1237b68a347919382f7c9e8bc9b864 100644
+--- a/crates/metal2vulkan/src/lower/push.rs
++++ b/crates/metal2vulkan/src/lower/push.rs
+@@ -243,6 +243,15 @@ pub const fn shape(f: PushField) -> FieldShape {
+     }
+ }
+ 
++pub(crate) fn shader_shape(field: PushField, pair_addresses: bool) -> FieldShape {
++    let shape = shape(field);
++    if pair_addresses && shape == FieldShape::U64 {
++        FieldShape::UVec2
++    } else {
++        shape
++    }
++}
++
+ fn align_up(v: u32, a: u32) -> u32 {
+     v.div_ceil(a).saturating_mul(a)
+ }
+@@ -447,7 +456,7 @@ pub(crate) fn tail_never_pushed(
+     field: PushField,
+ ) -> crate::spirv::error::BResult<Option<crate::spirv::ids::Value>> {
+     use crate::spirv::ir::{BinOp, ConstBits, Constant};
+-    let set = match (field, shape(field)) {
++    let set = match (field, shader_shape(field, fb.module().pair_addresses)) {
+         (PushField::TailWord, _) => {
+             let zero = fb.u32_const(0)?;
+             let zero = fb.module().const_value(zero)?;
+diff --git a/crates/metal2vulkan/src/lower/select.rs b/crates/metal2vulkan/src/lower/select.rs
+index cd96cff5813d4e4e2a75fca90bbc740cec91af2a..31f723ee56ecbec03e63ebbcca2ccb47b0edd991 100644
+--- a/crates/metal2vulkan/src/lower/select.rs
++++ b/crates/metal2vulkan/src/lower/select.rs
+@@ -364,6 +364,7 @@ impl ReadIndex {
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct Plan {
+     pub stage: Stage,
++    pub(crate) pair_addresses: bool,
+     pub values: ValueIndex,
+     /// One per instruction needing lowering, by [`ValueId`].
+     pub strategy: Vec<Option<Strategy>>,
+@@ -510,6 +511,12 @@ impl SelectCx<'_> {
+         }
+         if matches!(self.entry.module.types().get(ty), Some(Type::Ptr { .. })) {
+             access::lowered_pointer(self, v)
++        } else if access::pointer::is_pointer_int(self, v) {
++            Ok(DemoteTy::Address)
++        } else if access::pointer::is_high_word(self, v) {
++            Ok(DemoteTy::Scalar(crate::spirv::ids::ScalarTy::Int {
++                bits: 32,
++            }))
+         } else if let Some(word) = access::index::word_repr(&self.families.access, v) {
+             // An index word is held as its low word.
+             Ok(word)
+@@ -1301,6 +1308,7 @@ fn select_body(
+     access::object::plan_objects(cx, m)?;
+     // The encodings each pointer-cell slot group's loads read, before any store.
+     access::cell::plan_reads(cx, m)?;
++    access::pointer::plan_int_words(cx, m)?;
+     // The primitive-data stores nothing reads back, before any store.
+     raytracing::plan_unread_stores(cx, m)?;
+     select_params(cx, &used)?;
+@@ -1659,6 +1667,7 @@ fn finish(
+     let precision: Vec<PrecisionNote> = cx.precision.into_iter().collect();
+     let plan = Plan {
+         stage,
++        pair_addresses: super::access::psb::pair_addresses(p),
+         values: cx.values,
+         strategy: sel.strategy,
+         slots,
+diff --git a/crates/metal2vulkan/src/lower/stage_io/mod.rs b/crates/metal2vulkan/src/lower/stage_io/mod.rs
+index 60005d6d89564f2b413c891ec3010422f256547b..8c12936f3ac2a04341bf78a3044608d6f052a470 100644
+--- a/crates/metal2vulkan/src/lower/stage_io/mod.rs
++++ b/crates/metal2vulkan/src/lower/stage_io/mod.rs
+@@ -1270,8 +1270,7 @@ fn indirect_range(
+     };
+     let at = fb.device_place_read_only(range, u32_)?;
+     let location = fb.load(at, read)?;
+-    let four = crate::memory::roots::k64(fb, 4)?;
+-    let next = fb.binary(BinOp::IAdd, range, four)?;
++    let next = crate::lower::access::psb::add_constant(fb, range, 4)?;
+     let at = fb.device_place_read_only(next, u32_)?;
+     let length = fb.load(at, read)?;
+     let into = fb.binary(BinOp::ISub, command, location)?;
+@@ -2236,34 +2235,28 @@ pub(crate) fn read_captured_index(
+     let Some(c) = cx.plan.families.stage_io.captured_index else {
+         return Err(cx.fail("an index read without its plan"));
+     };
+-    let u64_ = fb.module().ty(SType::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+     let u32_ = fb.module().ty(SType::Int {
+         width: 32,
+         signed: false,
+     })?;
+-    let k64 = |fb: &mut FunctionBuilder<'_>, x: u64| -> BResult<SValue> {
+-        let k = fb.module().constant(Constant::Scalar {
+-            ty: u64_,
+-            bits: ConstBits(x),
+-        })?;
+-        fb.module().const_value(k)
+-    };
+     let k32 = |fb: &mut FunctionBuilder<'_>, x: u32| crate::memory::leaf::k32(fb, x);
+     let g = global(cx, c.vertex)?;
+     let p = fb.module().global_value(g)?;
+     let vertex = fb.load(p, MemAccess::default())?;
+-    let position = fb.convert(ConvOp::UConvert, vertex, u64_)?;
+     let size = match c.ty {
+         crate::metal::IndexType::UInt16 => 2,
+         crate::metal::IndexType::UInt32 => 4,
+     };
+-    let size = k64(fb, size)?;
+-    let offset = fb.binary(BinOp::IMul, position, size)?;
+     let base = cx.push_field(fb, PushField::CaptureIndexAddress)?;
+-    let at = fb.binary(BinOp::IAdd, base, offset)?;
++    let at = if fb.module().pair_addresses {
++        crate::lower::access::psb::add_scaled(fb, base, vertex, size, 0)?
++    } else {
++        let u64_ = fb.value_ty(base)?;
++        let position = fb.convert(ConvOp::UConvert, vertex, u64_)?;
++        let size = crate::lower::access::psb::k64(fb, u64::from(size))?;
++        let offset = fb.binary(BinOp::IMul, position, size)?;
++        fb.binary(BinOp::IAdd, base, offset)?
++    };
+     let aligned = MemAccess {
+         aligned: Some(4),
+         ..MemAccess::default()
+@@ -2274,12 +2267,17 @@ pub(crate) fn read_captured_index(
+             fb.load(place, aligned)
+         }
+         crate::metal::IndexType::UInt16 => {
+-            let mask = k64(fb, !3)?;
+-            let word_at = fb.binary(BinOp::BitwiseAnd, at, mask)?;
++            let (word_at, low) = if fb.module().pair_addresses {
++                crate::lower::access::psb::split_word(fb, at)?
++            } else {
++                let mask = crate::lower::access::psb::k64(fb, !3)?;
++                let word_at = fb.binary(BinOp::BitwiseAnd, at, mask)?;
++                let low = fb.convert(ConvOp::UConvert, at, u32_)?;
++                (word_at, low)
++            };
+             let place = fb.device_place(word_at, u32_)?;
+             let word = fb.load(place, aligned)?;
+             // Bit 1 of the address selects the word's high half: a shift of 0 or 16.
+-            let low = fb.convert(ConvOp::UConvert, at, u32_)?;
+             let two = k32(fb, 2)?;
+             let half = fb.binary(BinOp::BitwiseAnd, low, two)?;
+             let three = k32(fb, 3)?;
+@@ -2338,27 +2336,21 @@ pub(crate) fn read_listed_base(
+         return Err(cx.fail("a list's base vertex read without its plan"));
+     };
+     let first = load_first_vertex(cx, fb, first)?;
+-    let u64_ = fb.module().ty(SType::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+     let u32_ = fb.module().ty(SType::Int {
+         width: 32,
+         signed: false,
+     })?;
+-    let k64 = |fb: &mut FunctionBuilder<'_>, x: u64| -> BResult<SValue> {
+-        let k = fb.module().constant(Constant::Scalar {
+-            ty: u64_,
+-            bits: ConstBits(x),
+-        })?;
+-        fb.module().const_value(k)
+-    };
+-    let first = fb.convert(ConvOp::UConvert, first, u64_)?;
+-    let four = k64(fb, 4)?;
+-    let offset = fb.binary(BinOp::IMul, first, four)?;
+-    let offset = fb.binary(BinOp::ISub, offset, four)?;
+     let base = cx.push_field(fb, PushField::CaptureIndexAddress)?;
+-    let at = fb.binary(BinOp::IAdd, base, offset)?;
++    let at = if fb.module().pair_addresses {
++        crate::lower::access::psb::add_scaled(fb, base, first, 4, -4)?
++    } else {
++        let u64_ = fb.value_ty(base)?;
++        let first = fb.convert(ConvOp::UConvert, first, u64_)?;
++        let four = crate::lower::access::psb::k64(fb, 4)?;
++        let offset = fb.binary(BinOp::IMul, first, four)?;
++        let offset = fb.binary(BinOp::ISub, offset, four)?;
++        fb.binary(BinOp::IAdd, base, offset)?
++    };
+     let place = fb.device_place(at, u32_)?;
+     fb.load(
+         place,
+diff --git a/crates/metal2vulkan/src/lower/sync/barrier.rs b/crates/metal2vulkan/src/lower/sync/barrier.rs
+index 31af21b72ba5c696741a0d1a9ca067898f6e1c14..46cbb2549778e5a8ed69aaaab834798b9ee5a4a4 100644
+--- a/crates/metal2vulkan/src/lower/sync/barrier.rs
++++ b/crates/metal2vulkan/src/lower/sync/barrier.rs
+@@ -76,7 +76,7 @@ use crate::pipeline::facts::RuntimeFact;
+ use crate::pipeline::sym::{PushField, Stage, SEQ_CST_FENCE_WORD};
+ use crate::spirv::builder::{FunctionBuilder, ModuleBuilder};
+ use crate::spirv::error::BResult;
+-use crate::spirv::ir::{AtomicOp, BinOp, DerivOp, ExecMode, MemoryOrder, Scope, Semantics};
++use crate::spirv::ir::{AtomicOp, DerivOp, ExecMode, MemoryOrder, Scope, Semantics};
+ use std::borrow::Cow;
+ 
+ fn not_lowered() -> Error {
+@@ -427,8 +427,7 @@ pub fn add_to_fence_word(
+     sem: Semantics,
+ ) -> BResult<()> {
+     let zero = cx.push_field(fb, PushField::ZeroAddress)?;
+-    let offset = crate::lower::access::psb::k64(fb, SEQ_CST_FENCE_WORD)?;
+-    let address = fb.binary(BinOp::IAdd, zero, offset)?;
++    let address = crate::lower::access::psb::add_constant(fb, zero, SEQ_CST_FENCE_WORD as u32)?;
+     let u32_ = fb.uint_ty(32)?;
+     let word = fb.device_place(address, u32_)?;
+     let one = fb.u32_const(1)?;
+diff --git a/crates/metal2vulkan/src/memory/roots.rs b/crates/metal2vulkan/src/memory/roots.rs
+index bdcb3b2b5891ecf42601a317b1724cd3805b67a3..e2f96074da99f6dc39884d61c6e32d31c79cf131 100644
+--- a/crates/metal2vulkan/src/memory/roots.rs
++++ b/crates/metal2vulkan/src/memory/roots.rs
+@@ -135,9 +135,25 @@ pub fn k64(fb: &mut FunctionBuilder<'_>, v: u64) -> BResult<Value> {
+ pub fn entry_field(
+     fb: &mut FunctionBuilder<'_>,
+     table: Value,
+-    root: Value,
++    root: u32,
+     field: u64,
+ ) -> BResult<Value> {
++    use crate::lower::access::psb;
++    if psb::is_pair(fb, table)? {
++        let root = crate::memory::leaf::k32(fb, root)?;
++        let addr = psb::add_scaled(fb, table, root, ENTRY_BYTES as u32, field as i32)?;
++        let u32_ = fb.uint_ty(32)?;
++        let ty = psb::address_type(fb.module(), true, u32_)?;
++        let p = fb.device_place(addr, ty)?;
++        return fb.load(
++            p,
++            MemAccess {
++                aligned: Some(8),
++                ..MemAccess::default()
++            },
++        );
++    }
++    let root = k64(fb, u64::from(root))?;
+     let stride = k64(fb, ENTRY_BYTES)?;
+     let at = fb.binary(BinOp::IMul, root, stride)?;
+     let at = if field == 0 {
+diff --git a/crates/metal2vulkan/src/pipeline/compile/tests.rs b/crates/metal2vulkan/src/pipeline/compile/tests.rs
+index 8c376be300bd5d238f6314e1ad13df521cd86277..1cd5694bd33e5aa25a4ad366a9a30206940b39c7 100644
+--- a/crates/metal2vulkan/src/pipeline/compile/tests.rs
++++ b/crates/metal2vulkan/src/pipeline/compile/tests.rs
+@@ -278,6 +278,68 @@ fn a_metallib_function_compiles_after_its_container_check() {
+     }
+ }
+ 
++#[test]
++fn buffer_addresses_do_not_require_shader_int64() {
++    let Some(bc) = fixture("store_const") else {
++        return;
++    };
++    let lib = Library::from_air(&bc).expect("library");
++    let desc = kernel(lib.function("store_const").expect("function"));
++    for native in [false, true] {
++        let mut d = description("runtime-floor");
++        if native {
++            d.features.insert(crate::device::VkFeature::ShaderInt64);
++        }
++        let dev = Device::from_queries(d).expect("device");
++        let pipe = dev
++            .compile_compute_pipeline(&desc, &Budget::standard())
++            .expect("buffer pipeline");
++        assert_eq!(
++            pipe.requirements
++                .features
++                .contains(&crate::device::VkFeature::ShaderInt64),
++            native
++        );
++        l3(&pipe.stage.spirv, &pipe.requirements, &dev);
++    }
++}
++
++#[test]
++fn shader_int64_arithmetic_requires_the_feature() {
++    let source = include_str!("../../../../metal2vulkan-validation/fixtures/public/engine/store_const.ll")
++        .replace(
++            "  store i32 42, ptr addrspace(1) %0, align 4, !tbaa !19, !alias.scope !23",
++            "  %wide = load i64, ptr addrspace(1) %0, align 8\n  %product = mul i64 %wide, 4886718345\n  store i64 %product, ptr addrspace(1) %0, align 8",
++        )
++        .replace("i32 4, !\"air.arg_type_align_size\", i32 4, !\"air.arg_type_name\", !\"uint\"", "i32 8, !\"air.arg_type_align_size\", i32 8, !\"air.arg_type_name\", !\"ulong\"")
++        .replace("writeonly ", "")
++        .replace("memory(argmem: write)", "memory(argmem: readwrite)");
++    let bc = match crate::pipeline::testing::llvm_assemble_text(&source) {
++        Ok(bc) => bc,
++        Err(AssembleError::Missing(why)) => {
++            eprintln!("SKIPPED: {why}");
++            return;
++        }
++        Err(e) => panic!("{e:?}"),
++    };
++    let lib = Library::from_air(&bc).expect("library");
++    let desc = kernel(lib.function("store_const").expect("function"));
++    let feature = crate::device::VkFeature::ShaderInt64;
++    let mut d = description("runtime-floor");
++    let dev = Device::from_queries(d.clone()).expect("device");
++    assert!(matches!(
++        dev.compile_compute_pipeline(&desc, &Budget::standard()),
++        Err(Error::Unsupported(u)) if u.feature == Feature::Int64
++    ));
++    d.features.insert(feature);
++    let dev = Device::from_queries(d).expect("device");
++    let pipe = dev
++        .compile_compute_pipeline(&desc, &Budget::standard())
++        .expect("native Int64 pipeline");
++    assert!(pipe.requirements.features.contains(&feature));
++    l3(&pipe.stage.spirv, &pipe.requirements, &dev);
++}
++
+ /// A compute pipeline end to end from a `Function` source: its words pass L3, its key is the
+ /// no-decode key, and its Metal info answers the compute queries.
+ #[test]
+diff --git a/crates/metal2vulkan/src/pipeline/link/mesh.rs b/crates/metal2vulkan/src/pipeline/link/mesh.rs
+index da59125ae73da5743e66523838e3608aa22e0f0b..53e0a5c64c8c9c44a8bec587796c17774efa3aa7 100644
+--- a/crates/metal2vulkan/src/pipeline/link/mesh.rs
++++ b/crates/metal2vulkan/src/pipeline/link/mesh.rs
+@@ -21,6 +21,7 @@ use crate::budget::Meter;
+ use crate::device::requirements::Requirements;
+ use crate::device::DeviceProfile;
+ use crate::error::{Error, Feature, RuntimeInput};
++use crate::lower::access::psb;
+ use crate::pipeline::artifact::{Reconvergence, SpecializationLayout, StageModule, StrategyCensus};
+ use crate::pipeline::interface::{PlacedField, PushLoc, PushPlacement, StageInterface};
+ use crate::pipeline::layout::PushConstantRange;
+@@ -133,7 +134,7 @@ impl Launcher {
+         p: &DeviceProfile,
+         m: &mut Meter,
+     ) -> Result<(StageModule, Requirements), Error> {
+-        let module = self.module()?;
++        let module = self.module(psb::pair_addresses(p))?;
+         let stats = crate::spirv::verify::verify(&module, p, m)?;
+         let module = crate::spirv::serialize::serialize(module)?;
+         let words = crate::spirv::serialize::relocate(&module, table)?;
+@@ -161,17 +162,14 @@ impl Launcher {
+ 
+     /// Its `TaskEXT` entry: one invocation that loads the counts at the pushed address, holds them
+     /// within [`limits`](Self::limits) (none past them) and emits them with the payload.
+-    fn module(&self) -> BResult<TypedModule> {
++    fn module(&self, pair: bool) -> BResult<TypedModule> {
+         let mut mb = ModuleBuilder::new();
+         let u32_ = mb.ty(Type::Int {
+             width: 32,
+             signed: false,
+         })?;
+-        let u64_ = mb.ty(Type::Int {
+-            width: 64,
+-            signed: false,
+-        })?;
+-        let field = mb.push_member(PushField::GroupCountsAddress, u64_, self.push_offset)?;
++        let address = psb::address_type(&mut mb, pair, u32_)?;
++        let field = mb.push_member(PushField::GroupCountsAddress, address, self.push_offset)?;
+         let push = mb.push_global()?;
+         let payload = match self.payload {
+             Some(bytes) => crate::memory::arena::declare_payload(&mut mb, u64::from(bytes))?.global,
+@@ -184,13 +182,10 @@ impl Launcher {
+         let at = fb.access_chain(base, &[member])?;
+         let address = fb.load(at, MemAccess::default())?;
+         let mut counts = Vec::with_capacity(3);
+-        for word in 0..3u64 {
++        for word in 0..3 {
+             let at = match word {
+                 0 => address,
+-                word => {
+-                    let offset = crate::memory::roots::k64(&mut fb, 4 * word)?;
+-                    fb.binary(BinOp::IAdd, address, offset)?
+-                }
++                word => psb::add_constant(&mut fb, address, 4 * word)?,
+             };
+             let place = fb.device_place(at, u32_)?;
+             let access = MemAccess {
+diff --git a/crates/metal2vulkan/src/pipeline/link/tessellation/control.rs b/crates/metal2vulkan/src/pipeline/link/tessellation/control.rs
+index d55b1a04cb21ed80d1af61089b978cd1e68a3886..1386b612b6b6044f2de3078b3d52ccd902547696 100644
+--- a/crates/metal2vulkan/src/pipeline/link/tessellation/control.rs
++++ b/crates/metal2vulkan/src/pipeline/link/tessellation/control.rs
+@@ -127,6 +127,7 @@
+ //! whether the per-instance step's instance index includes the base instance (taken to, as
+ //! `[[instance_id]]` does). These are A-track readings.
+ 
++use crate::lower::access::psb;
+ use crate::lower::tessellation::element_array;
+ use crate::lower::tessellation::factors;
+ use crate::metal::{
+@@ -299,18 +300,16 @@ pub fn declare_sources(mb: &mut ModuleBuilder, c: &Control) -> BResult<Sources>
+         signed: false,
+     })?;
+     let f32_ = mb.ty(Type::Float { width: 32 })?;
+-    let u64_ = mb.ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
++    let pair = mb.pair_addresses;
++    let address = psb::address_type(mb, pair, u32_)?;
+     let mut members = [0; 6];
+     for (field, at) in address_fields(c.step, c.scale_enabled, c.index_type) {
+         let (k, ty) = match field {
+             PushField::TessellationFactorInstanceStride => (1, u32_),
+             PushField::TessellationFactorScale => (2, f32_),
+-            PushField::PatchIndexAddress => (3, u64_),
+-            PushField::ControlPointIndexAddress => (5, u64_),
+-            _ => (0, u64_),
++            PushField::PatchIndexAddress => (3, address),
++            PushField::ControlPointIndexAddress => (5, address),
++            _ => (0, address),
+         };
+         members[k] = mb.push_member(field, ty, c.push_offset + at)?.index;
+     }
+@@ -369,14 +368,17 @@ fn scaled_address(
+     fb: &mut FunctionBuilder<'_>,
+     base: Value,
+     index: Value,
+-    size: u64,
++    size: u32,
+ ) -> BResult<Value> {
++    if psb::is_pair(fb, base)? {
++        return psb::add_scaled(fb, base, index, size, 0);
++    }
+     let u64_ = fb.module().ty(Type::Int {
+         width: 64,
+         signed: false,
+     })?;
+     let wide = fb.convert(ConvOp::UConvert, index, u64_)?;
+-    let size = k64(fb, size)?;
++    let size = k64(fb, u64::from(size))?;
+     let offset = fb.binary(BinOp::IMul, wide, size)?;
+     fb.binary(BinOp::IAdd, base, offset)
+ }
+@@ -458,8 +460,7 @@ fn pow2(fb: &mut FunctionBuilder<'_>, x: Value) -> BResult<Value> {
+ /// read only where that address is not 0, and `position` where it is (the module docs).
+ pub fn patch_index(fb: &mut FunctionBuilder<'_>, src: &Sources, position: Value) -> BResult<Value> {
+     let base = push_word(fb, src.push, src.members[3])?;
+-    let zero = k64(fb, 0)?;
+-    let bound = fb.binary(BinOp::INotEqual, base, zero)?;
++    let bound = psb::nonzero(fb, base)?;
+     let read: ArmFn<'_, ()> = Box::new(move |fb, _| {
+         let at = scaled_address(fb, base, position, 4)?;
+         Ok(ArmEnd::FallThrough(vec![address_word(fb, at)?]))
+@@ -497,11 +498,8 @@ pub fn elements(
+                 continue;
+             }
+             // The `ushort` in the word's low half at a multiple of 4, its high half otherwise.
+-            let aligned = k64(fb, !3)?;
+-            let word_at = fb.binary(BinOp::BitwiseAnd, at, aligned)?;
++            let (word_at, low) = aligned_word(fb, at)?;
+             let w = address_word(fb, word_at)?;
+-            let u32_ = uint(fb)?;
+-            let low = fb.convert(ConvOp::UConvert, at, u32_)?;
+             let two = ku(fb, 2)?;
+             let half = fb.binary(BinOp::BitwiseAnd, low, two)?;
+             let three = ku(fb, 3)?;
+@@ -623,12 +621,18 @@ fn factor_address(
+     let Some(offset) = offset else {
+         return Ok(base);
+     };
+-    let u64_ = fb.module().ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+-    let wide = fb.convert(ConvOp::UConvert, offset, u64_)?;
+-    fb.binary(BinOp::IAdd, base, wide)
++    psb::add_u32(fb, base, offset)
++}
++
++fn aligned_word(fb: &mut FunctionBuilder<'_>, address: Value) -> BResult<(Value, Value)> {
++    if psb::is_pair(fb, address)? {
++        return psb::split_word(fb, address);
++    }
++    let aligned = k64(fb, !3)?;
++    let first = fb.binary(BinOp::BitwiseAnd, address, aligned)?;
++    let u32_ = uint(fb)?;
++    let low = fb.convert(ConvOp::UConvert, address, u32_)?;
++    Ok((first, low))
+ }
+ 
+ /// The `count` factors' `half` bits (each a `uint`) at the even device address `address` (a
+@@ -642,20 +646,7 @@ fn address_halves(
+     count: usize,
+ ) -> BResult<Vec<Value>> {
+     let u32_ = uint(fb)?;
+-    let u64_ = fb.module().ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
+-    let k64 = |fb: &mut FunctionBuilder<'_>, v: u64| -> BResult<Value> {
+-        let c = fb.module().constant(Constant::Scalar {
+-            ty: u64_,
+-            bits: ConstBits(v),
+-        })?;
+-        fb.module().const_value(c)
+-    };
+-    let aligned = k64(fb, !3)?;
+-    let first = fb.binary(BinOp::BitwiseAnd, address, aligned)?;
+-    let low = fb.convert(ConvOp::UConvert, address, u32_)?;
++    let (first, low) = aligned_word(fb, address)?;
+     let two = ku(fb, 2)?;
+     let high = fb.binary(BinOp::BitwiseAnd, low, two)?;
+     let zero = ku(fb, 0)?;
+@@ -668,8 +659,7 @@ fn address_halves(
+         let at = match k {
+             0 => first,
+             _ => {
+-                let offset = k64(fb, 4 * k as u64)?;
+-                let at = fb.binary(BinOp::IAdd, first, offset)?;
++                let at = psb::add_constant(fb, first, 4 * k as u32)?;
+                 // The word past the factors' last is read only where they start 2 past a
+                 // multiple of 4; elsewhere the first word is read again, so every word read
+                 // holds a factor's byte.
+@@ -780,8 +770,9 @@ pub fn vertex_module(c: &Control) -> BResult<TypedModule> {
+ }
+ 
+ /// The synthesized tessellation control stage of `c` (the module docs).
+-pub fn control_module(c: &Control) -> BResult<TypedModule> {
++pub fn control_module(c: &Control, pair: bool) -> BResult<TypedModule> {
+     let mut mb = ModuleBuilder::new();
++    mb.pair_addresses = pair;
+     let src = declare_sources(&mut mb, c)?;
+     let u32_ = mb.ty(Type::Int {
+         width: 32,
+diff --git a/crates/metal2vulkan/src/pipeline/link/tessellation/control/tests.rs b/crates/metal2vulkan/src/pipeline/link/tessellation/control/tests.rs
+index 03f01a2a5a19916e61ec01cf3bb778322c4bf4fe..fa60df919651772129144341760a17ec04d65ac8 100644
+--- a/crates/metal2vulkan/src/pipeline/link/tessellation/control/tests.rs
++++ b/crates/metal2vulkan/src/pipeline/link/tessellation/control/tests.rs
+@@ -900,7 +900,7 @@ fn no_float_instruction_of_the_control_stage_can_see_a_nan_or_an_infinity() {
+             let mut c = control(PatchDomain::Quad, partition, 16);
+             c.scale_enabled = scale_enabled;
+             c.step = Step::PerPatchAndPerInstance;
+-            let m = control_module(&c).expect("control");
++            let m = control_module(&c, false).expect("control");
+             let push = m
+                 .globals()
+                 .iter()
+@@ -1033,8 +1033,12 @@ fn the_synthesized_stages_pass_l3() {
+                         index_type,
+                         base_instance: p.fields().draw_parameters,
+                     };
+-                    crate::spirv::testing::check_valid(control_module(&c).expect("control"), p)
+-                        .unwrap_or_else(|e| panic!("{stem} {c:?}: {e}"));
++                    let pair = crate::lower::access::psb::pair_addresses(p);
++                    crate::spirv::testing::check_valid(
++                        control_module(&c, pair).expect("control"),
++                        p,
++                    )
++                    .unwrap_or_else(|e| panic!("{stem} {c:?}: {e}"));
+                 }
+             }
+         }
+diff --git a/crates/metal2vulkan/src/pipeline/link/tessellation/mod.rs b/crates/metal2vulkan/src/pipeline/link/tessellation/mod.rs
+index efde7a50d25f837d78a7418f9ab183b634bc28f6..be3ba0600c314159de8c384b9998ac85b52fe33a 100644
+--- a/crates/metal2vulkan/src/pipeline/link/tessellation/mod.rs
++++ b/crates/metal2vulkan/src/pipeline/link/tessellation/mod.rs
+@@ -389,7 +389,7 @@ pub fn synthesized_stages(
+     let modules = [
+         (control::vertex_module(c)?, vk::ShaderStage::VERTEX),
+         (
+-            control::control_module(c)?,
++            control::control_module(c, crate::lower::access::psb::pair_addresses(p))?,
+             vk::ShaderStage::TESSELLATION_CONTROL,
+         ),
+     ];
+diff --git a/crates/metal2vulkan/src/pipeline/own.rs b/crates/metal2vulkan/src/pipeline/own.rs
+index efb2305dde372a112c1a506fa30e6421ed592925..7eb0bcb2f2c190dcbd2a5bca525e276ef4cd0d1e 100644
+--- a/crates/metal2vulkan/src/pipeline/own.rs
++++ b/crates/metal2vulkan/src/pipeline/own.rs
+@@ -12,11 +12,12 @@ pub use samples::{own_draw, OwnDrawModules, SampleAspect, SampleBytes, SampleWri
+ 
+ use crate::device::DeviceProfile;
+ use crate::error::Error;
++use crate::lower::access::psb::{self, address_type, pair_addresses};
+ use crate::pipeline::sym::PushField;
+ use crate::spirv::builder::{FunctionBuilder, ModuleBuilder};
+ use crate::spirv::error::BResult;
+ use crate::spirv::ids::{TypeId, Value};
+-use crate::spirv::ir::{BinOp, ConvOp, ExecMode, ExecModel, IoDir, MemAccess, Type, TypedModule};
++use crate::spirv::ir::{BinOp, ExecMode, ExecModel, IoDir, MemAccess, Type, TypedModule};
+ 
+ /// A kernel of a consumer's own work.
+ #[non_exhaustive]
+@@ -69,10 +70,11 @@ impl ExecutionCounts {
+ ///
+ /// Err: what the verifier finds the profile lacks.
+ pub fn own_kernel(kernel: OwnKernel, profile: &DeviceProfile) -> Result<Vec<u32>, Error> {
++    let pair = pair_addresses(profile);
+     let module = match kernel {
+-        OwnKernel::ExecutionCounts => execution_counts()?,
++        OwnKernel::ExecutionCounts => execution_counts(pair)?,
+         OwnKernel::SamplesToBytes { aspect, arrayed } => {
+-            samples::samples_to_bytes(aspect, arrayed)?
++            samples::samples_to_bytes(aspect, arrayed, pair)?
+         }
+     };
+     samples::verified(module, profile)
+@@ -89,10 +91,7 @@ fn k32(fb: &mut FunctionBuilder<'_>, v: u32) -> BResult<Value> {
+ fn word(fb: &mut FunctionBuilder<'_>, u32_: TypeId, address: Value, offset: u32) -> BResult<Value> {
+     let at = match offset {
+         0 => address,
+-        offset => {
+-            let offset = crate::memory::roots::k64(fb, u64::from(offset))?;
+-            fb.binary(BinOp::IAdd, address, offset)?
+-        }
++        offset => psb::add_constant(fb, address, offset)?,
+     };
+     let place = fb.device_place_read_only(at, u32_)?;
+     let access = MemAccess {
+@@ -109,19 +108,16 @@ fn umin(fb: &mut FunctionBuilder<'_>, a: Value, b: Value) -> BResult<Value> {
+ }
+ 
+ /// [`OwnKernel::ExecutionCounts`].
+-fn execution_counts() -> BResult<TypedModule> {
++fn execution_counts(pair: bool) -> BResult<TypedModule> {
+     let mut mb = ModuleBuilder::new();
+     let u32_ = mb.ty(Type::Int {
+         width: 32,
+         signed: false,
+     })?;
+-    let u64_ = mb.ty(Type::Int {
+-        width: 64,
+-        signed: false,
+-    })?;
++    let address = address_type(&mut mb, pair, u32_)?;
+     let uvec3 = mb.ty(Type::Vector { elem: u32_, len: 3 })?;
+     let void = mb.ty(Type::Void)?;
+-    let field = mb.push_member(PushField::ArgumentTableAddress, u64_, 0)?;
++    let field = mb.push_member(PushField::ArgumentTableAddress, address, 0)?;
+     let push = mb.push_global()?;
+     let group = mb.builtin(crate::spv::BuiltIn::WorkgroupId, IoDir::Input, uvec3)?;
+     let mut fb = mb.function(void)?;
+@@ -129,7 +125,7 @@ fn execution_counts() -> BResult<TypedModule> {
+     let member = k32(&mut fb, field.index)?;
+     let at = fb.access_chain(base, &[member])?;
+     let block = fb.load(at, MemAccess::default())?;
+-    let range_at = fb.device_place_read_only(block, u64_)?;
++    let range_at = fb.device_place_read_only(block, address)?;
+     let eight = MemAccess {
+         aligned: Some(8),
+         ..MemAccess::default()
+@@ -162,8 +158,7 @@ fn execution_counts() -> BResult<TypedModule> {
+     let offset = fb.binary(BinOp::IMul, p, four)?;
+     let counts = k32(&mut fb, ExecutionCounts::COUNTS_AT)?;
+     let offset = fb.binary(BinOp::IAdd, offset, counts)?;
+-    let offset = fb.convert(ConvOp::UConvert, offset, u64_)?;
+-    let to = fb.binary(BinOp::IAdd, block, offset)?;
++    let to = psb::add_u32(&mut fb, block, offset)?;
+     let to = fb.device_place(to, u32_)?;
+     let access = MemAccess {
+         aligned: Some(4),
+@@ -186,8 +181,8 @@ mod tests {
+     use crate::spirv::interp::{run, Buffer, Config, Resources};
+ 
+     /// Where the interpreter puts the parameter block and the range.
+-    const BLOCK: u64 = 0x1000_0000;
+-    const RANGE: u64 = 0x2000_0000;
++    const BLOCK: u64 = 0x1_ffff_fff8;
++    const RANGE: u64 = 0x3_ffff_fffc;
+ 
+     /// Part `p`'s count by brute force: one past the part's last command in the range, less the
+     /// part's first; 0 where none of its commands is in the range.
+@@ -208,8 +203,8 @@ mod tests {
+ 
+     /// The counts the kernel writes on the interpreter, every count's word filled with a mark
+     /// first.
+-    fn counts(capacity: u32, part: u32, location: u32, length: u32) -> Vec<u32> {
+-        let module = execution_counts().expect("the module");
++    fn counts(capacity: u32, part: u32, location: u32, length: u32, pair: bool) -> Vec<u32> {
++        let module = execution_counts(pair).expect("the module");
+         let parts = capacity.div_ceil(part);
+         let mut block = RANGE.to_le_bytes().to_vec();
+         block.extend(capacity.to_le_bytes());
+@@ -269,11 +264,13 @@ mod tests {
+                 (u32::MAX, u32::MAX),
+             ];
+             for (location, length) in ranges {
+-                assert_eq!(
+-                    counts(capacity, part, location, length),
+-                    want(capacity, part, location, length),
+-                    "{capacity} commands in parts of {part}, the range {location} for {length}"
+-                );
++                for pair in [false, true] {
++                    assert_eq!(
++                        counts(capacity, part, location, length, pair),
++                        want(capacity, part, location, length),
++                        "{capacity} commands in parts of {part}, the range {location} for {length} (pair={pair})"
++                    );
++                }
+             }
+         }
+     }
+@@ -284,7 +281,7 @@ mod tests {
+     fn the_count_kernel_is_valid_on_every_committed_profile() {
+         let profiles = crate::spirv::testing::committed_profiles().expect("the profiles");
+         for (stem, profile) in &profiles {
+-            let module = execution_counts().expect("the module");
++            let module = execution_counts(super::pair_addresses(profile)).expect("the module");
+             if let Err(e) = crate::spirv::testing::check_valid(module, profile) {
+                 panic!("{stem}: {e}");
+             }
+diff --git a/crates/metal2vulkan/src/pipeline/own/samples.rs b/crates/metal2vulkan/src/pipeline/own/samples.rs
+index 04e51a1ed5fbfb67ab795e33784ed03ab861db31..029aab3fc4a653c36294ea2fd7e1e0b38fcf8276 100644
+--- a/crates/metal2vulkan/src/pipeline/own/samples.rs
++++ b/crates/metal2vulkan/src/pipeline/own/samples.rs
+@@ -137,7 +137,10 @@ pub struct OwnDrawModules {
+ pub fn own_draw(write: SampleWrite, profile: &DeviceProfile) -> Result<OwnDrawModules, Error> {
+     Ok(OwnDrawModules {
+         vertex: verified(triangle()?, profile)?,
+-        fragment: verified(sample_writes(write)?, profile)?,
++        fragment: verified(
++            sample_writes(write, super::pair_addresses(profile))?,
++            profile,
++        )?,
+     })
+ }
+ 
+@@ -188,18 +191,19 @@ struct Types {
+     u8_: TypeId,
+     u16_: TypeId,
+     u32_: TypeId,
+-    u64_: TypeId,
++    address: TypeId,
+     i32_: TypeId,
+     f32_: TypeId,
+ }
+ 
+-fn types(mb: &mut ModuleBuilder) -> BResult<Types> {
++fn types(mb: &mut ModuleBuilder, pair: bool) -> BResult<Types> {
+     let int = |width, signed| Type::Int { width, signed };
++    let u32_ = mb.ty(int(32, false))?;
+     Ok(Types {
+         u8_: mb.ty(int(8, false))?,
+         u16_: mb.ty(int(16, false))?,
+-        u32_: mb.ty(int(32, false))?,
+-        u64_: mb.ty(int(64, false))?,
++        u32_,
++        address: super::address_type(mb, pair, u32_)?,
+         i32_: mb.ty(int(32, true))?,
+         f32_: mb.ty(Type::Float { width: 32 })?,
+     })
+@@ -209,10 +213,7 @@ fn types(mb: &mut ModuleBuilder) -> BResult<Types> {
+ fn word(fb: &mut FunctionBuilder<'_>, t: &Types, block: Value, offset: u32) -> BResult<Value> {
+     let at = match offset {
+         0 => block,
+-        offset => {
+-            let offset = crate::memory::roots::k64(fb, u64::from(offset))?;
+-            fb.binary(BinOp::IAdd, block, offset)?
+-        }
++        offset => super::psb::add_constant(fb, block, offset)?,
+     };
+     let place = fb.device_place_read_only(at, t.u32_)?;
+     fb.load(place, aligned(4))
+@@ -232,22 +233,15 @@ fn block_address(fb: &mut FunctionBuilder<'_>, push: Value, member: u32) -> BRes
+     fb.load(at, MemAccess::default())
+ }
+ 
+-/// `address + offset`, `offset` a `u32` widened.
+-fn advance(
+-    fb: &mut FunctionBuilder<'_>,
+-    t: &Types,
+-    address: Value,
+-    offset: Value,
+-) -> BResult<Value> {
+-    let offset = fb.convert(ConvOp::UConvert, offset, t.u64_)?;
+-    fb.binary(BinOp::IAdd, address, offset)
+-}
+-
+ /// [`OwnKernel::SamplesToBytes`](super::OwnKernel::SamplesToBytes) of `aspect`, of an arrayed
+ /// element where `arrayed`.
+-pub(super) fn samples_to_bytes(aspect: SampleAspect, arrayed: bool) -> BResult<TypedModule> {
++pub(super) fn samples_to_bytes(
++    aspect: SampleAspect,
++    arrayed: bool,
++    pair: bool,
++) -> BResult<TypedModule> {
+     let mut mb = ModuleBuilder::new();
+-    let t = types(&mut mb)?;
++    let t = types(&mut mb, pair)?;
+     let uvec3 = mb.ty(Type::Vector {
+         elem: t.u32_,
+         len: 3,
+@@ -283,13 +277,13 @@ pub(super) fn samples_to_bytes(aspect: SampleAspect, arrayed: bool) -> BResult<T
+         StorageClass::UniformConstant,
+         images,
+     )?;
+-    let field = mb.push_member(PushField::ArgumentTableAddress, t.u64_, 0)?;
++    let field = mb.push_member(PushField::ArgumentTableAddress, t.address, 0)?;
+     let push = mb.push_global()?;
+     let invocation = mb.builtin(crate::spv::BuiltIn::GlobalInvocationId, IoDir::Input, uvec3)?;
+     let mut fb = mb.function(void)?;
+     let push = fb.module().global_value(push)?;
+     let block = block_address(&mut fb, push, field.index)?;
+-    let address_at = fb.device_place_read_only(block, t.u64_)?;
++    let address_at = fb.device_place_read_only(block, t.address)?;
+     let address = fb.load(address_at, aligned(8))?;
+     let row = word(&mut fb, &t, block, SampleBytes::ROW_AT)?;
+     let x0 = word(&mut fb, &t, block, SampleBytes::ORIGIN_AT)?;
+@@ -335,7 +329,7 @@ pub(super) fn samples_to_bytes(aspect: SampleAspect, arrayed: bool) -> BResult<T
+         let line = fb.binary(BinOp::IMul, y, row)?;
+         let along = fb.binary(BinOp::IMul, i, unit)?;
+         let offset = fb.binary(BinOp::IAdd, line, along)?;
+-        let to = advance(fb, &t, address, offset)?;
++        let to = super::psb::add_u32(fb, address, offset)?;
+         match aspect {
+             SampleAspect::Stencil => {
+                 let byte = fb.convert(ConvOp::UConvert, first, t.u8_)?;
+@@ -371,11 +365,32 @@ pub(super) fn samples_to_bytes(aspect: SampleAspect, arrayed: bool) -> BResult<T
+     mb.finalize()
+ }
+ 
++#[cfg(test)]
++#[test]
++fn sample_copies_validate_with_word_pair_addresses() {
++    let (_, profile) = crate::spirv::testing::committed_profiles()
++        .expect("the profiles")
++        .into_iter()
++        .find(|(stem, _)| stem == "runtime-floor")
++        .expect("runtime floor");
++    assert!(super::pair_addresses(&profile));
++    for aspect in [SampleAspect::Stencil, SampleAspect::Depth16] {
++        for arrayed in [false, true] {
++            let module = samples_to_bytes(aspect, arrayed, true).expect("copy out");
++            crate::spirv::testing::check_valid(module, &profile).expect("valid copy out");
++        }
++    }
++    for write in [SampleWrite::StencilBit, SampleWrite::Depth16] {
++        let module = sample_writes(write, true).expect("copy in");
++        crate::spirv::testing::check_valid(module, &profile).expect("valid copy in");
++    }
++}
++
+ /// The vertex stage: `VertexIndex` 0, 1 and 2 at (-1, -1), (3, -1) and (-1, 3), a triangle over
+ /// the whole viewport.
+ fn triangle() -> BResult<TypedModule> {
+     let mut mb = ModuleBuilder::new();
+-    let t = types(&mut mb)?;
++    let t = types(&mut mb, false)?;
+     let vec4 = mb.ty(Type::Vector {
+         elem: t.f32_,
+         len: 4,
+@@ -418,15 +433,15 @@ enum Output {
+ }
+ 
+ /// The fragment stage of `write`.
+-fn sample_writes(write: SampleWrite) -> BResult<TypedModule> {
++fn sample_writes(write: SampleWrite, pair: bool) -> BResult<TypedModule> {
+     let mut mb = ModuleBuilder::new();
+-    let t = types(&mut mb)?;
++    let t = types(&mut mb, pair)?;
+     let vec4 = mb.ty(Type::Vector {
+         elem: t.f32_,
+         len: 4,
+     })?;
+     let void = mb.ty(Type::Void)?;
+-    let field = mb.push_member(PushField::ArgumentTableAddress, t.u64_, 0)?;
++    let field = mb.push_member(PushField::ArgumentTableAddress, t.address, 0)?;
+     let push = mb.push_global()?;
+     let frag_coord = mb.builtin(crate::spv::BuiltIn::FragCoord, IoDir::Input, vec4)?;
+     let sample_id = mb.builtin(crate::spv::BuiltIn::SampleId, IoDir::Input, t.i32_)?;
+@@ -444,7 +459,7 @@ fn sample_writes(write: SampleWrite) -> BResult<TypedModule> {
+     let mut fb = mb.function(void)?;
+     let push = fb.module().global_value(push)?;
+     let block = block_address(&mut fb, push, field.index)?;
+-    let address_at = fb.device_place_read_only(block, t.u64_)?;
++    let address_at = fb.device_place_read_only(block, t.address)?;
+     let address = fb.load(address_at, aligned(8))?;
+     let row = word(&mut fb, &t, block, SampleBytes::ROW_AT)?;
+     let x0 = word(&mut fb, &t, block, SampleBytes::ORIGIN_AT)?;
+@@ -478,7 +493,7 @@ fn sample_writes(write: SampleWrite) -> BResult<TypedModule> {
+     let inside = fb.binary(BinOp::LogicalAnd, across, down)?;
+     let zero = k32(&mut fb, 0)?;
+     let offset = fb.select(inside, offset, zero)?;
+-    let from = advance(&mut fb, &t, address, offset)?;
++    let from = super::psb::add_u32(&mut fb, address, offset)?;
+     let unit = match write.aspect() {
+         SampleAspect::Stencil => {
+             let from = fb.device_place_read_only(from, t.u8_)?;
+diff --git a/crates/metal2vulkan/src/spirv/builder/module.rs b/crates/metal2vulkan/src/spirv/builder/module.rs
+index a3fd8539f53adab6a4efb9dbc9b29c1a4d4b8dff..dcd021d8a53ed8a6167669aa969e37b18e0adaec 100644
+--- a/crates/metal2vulkan/src/spirv/builder/module.rs
++++ b/crates/metal2vulkan/src/spirv/builder/module.rs
+@@ -47,6 +47,7 @@ pub(super) struct BlockDraft {
+ /// before recording anything, so a rejected call leaves the builder unchanged.
+ #[derive(Debug, Default)]
+ pub struct ModuleBuilder {
++    pub(crate) pair_addresses: bool,
+     types: Types,
+     consts: Consts,
+     const_values: Vec<Value>,
+diff --git a/crates/metal2vulkan/src/spirv/builder/ops/memory.rs b/crates/metal2vulkan/src/spirv/builder/ops/memory.rs
+index 8e087705f3d1ab532582530174d5e3af09b74d01..9f45209c2841d2d7e63e30934367817214300398 100644
+--- a/crates/metal2vulkan/src/spirv/builder/ops/memory.rs
++++ b/crates/metal2vulkan/src/spirv/builder/ops/memory.rs
+@@ -154,7 +154,15 @@ impl FunctionBuilder<'_> {
+             class: StorageClass::PhysicalStorageBuffer,
+             pointee: block,
+         })?;
+-        let base = self.convert(ConvOp::ConvertUToPtr, addr, ptr)?;
++        let op = if matches!(
++            self.mb().types().get(self.value_ty(addr)?)?,
++            Type::Vector { .. }
++        ) {
++            ConvOp::Bitcast
++        } else {
++            ConvOp::ConvertUToPtr
++        };
++        let base = self.convert(op, addr, ptr)?;
+         let zero = self.u32_const(0)?;
+         let zero = self.module().const_value(zero)?;
+         self.access_chain(base, &[zero])
+diff --git a/crates/metal2vulkan/src/spirv/verify/mod.rs b/crates/metal2vulkan/src/spirv/verify/mod.rs
+index 7ae01fc38f712ed122adc5114a93708dcb43d228..ea2234539528e35373ae4afc4708ae9ca0366735 100644
+--- a/crates/metal2vulkan/src/spirv/verify/mod.rs
++++ b/crates/metal2vulkan/src/spirv/verify/mod.rs
+@@ -233,6 +233,9 @@ impl From<VerifyError> for Error {
+             VerifyError::Rule(v) => {
+                 Error::Internal(InternalError::new(InternalKind::Verify, format!("{v:?}")))
+             }
++            VerifyError::ExceedsProfile(
++                c @ Capability::Feature(crate::device::VkFeature::ShaderInt64),
++            ) => crate::error::Unsupported::needs(crate::error::Feature::Int64, c).into(),
+             VerifyError::ExceedsProfile(c) => Error::Internal(InternalError::new(
+                 InternalKind::RequirementsExceedProfile,
+                 format!("{c:?}"),
+diff --git a/crates/metal2vulkan/src/tests/engine_access_offsets.rs b/crates/metal2vulkan/src/tests/engine_access_offsets.rs
+index 4314dcc6bed6b79a565ca628dc989f6cc9dd32eb..53c673e4978856fd8f1fcaa4f0df2548d868bd09 100644
+--- a/crates/metal2vulkan/src/tests/engine_access_offsets.rs
++++ b/crates/metal2vulkan/src/tests/engine_access_offsets.rs
+@@ -18,7 +18,7 @@ use crate::pipeline::testing::{
+     compile, compile_with, engine_dir, link_and_validate, llvm_assemble, AssembleError,
+ };
+ use crate::spirv_binary::{parse_bytes, Operand};
+-use crate::spv::Op;
++use crate::spv::{Op, StorageClass};
+ use metal2vulkan_devtools::vector_word_phases::{FIXTURE, VEC16, WORDS};
+ 
+ /// A kernel whose buffer `data` is held to `align` bytes (a `uchar` for 1, a `ushort` for 2): it
+@@ -92,12 +92,21 @@ fn wide_scales(words: &[u32]) -> (usize, usize) {
+     let defs: BTreeMap<u32, _> = (module.instructions.iter())
+         .filter_map(|i| Some((i.result_id?, i)))
+         .collect();
++    let physical = Operand::Word(StorageClass::PhysicalStorageBuffer as u32);
++    let pointers: BTreeSet<u32> = module
++        .instructions
++        .iter()
++        .filter(|i| i.opcode == Op::TypePointer && i.operands.first() == Some(&physical))
++        .filter_map(|i| i.result_id)
++        .collect();
+     let mut seen = BTreeSet::new();
+     let mut scales = BTreeSet::new();
+     let mut stack: Vec<u32> = Vec::new();
+     let mut converts = 0;
+     for i in &module.instructions {
+-        if i.opcode != Op::ConvertUToPtr {
++        if !matches!(i.opcode, Op::ConvertUToPtr | Op::Bitcast)
++            || !i.result_type.is_some_and(|ty| pointers.contains(&ty))
++        {
+             continue;
+         }
+         converts += 1;
+diff --git a/crates/metal2vulkan/src/tests/engine_device_arena.rs b/crates/metal2vulkan/src/tests/engine_device_arena.rs
+index 06ba4ee8c8772eecf251587453fbc476f4a889af..a2fa95a10cc8a8d199ba353afd807788ff22152e 100644
+--- a/crates/metal2vulkan/src/tests/engine_device_arena.rs
++++ b/crates/metal2vulkan/src/tests/engine_device_arena.rs
+@@ -120,7 +120,7 @@ fn slot_derivations(m: &TypedModule, slot_bytes: u32) -> usize {
+         .iter()
+         .flat_map(|b| &b.insts)
+         .filter(|n| {
+-            matches!(&n.inst, Inst::Binary { op: BinOp::IMul, a, b, .. }
++            matches!(&n.inst, Inst::Binary { op: BinOp::IMul | BinOp::UMulExtended, a, b, .. }
+                 if is_bytes(*a) || is_bytes(*b))
+         })
+         .count()
+diff --git a/crates/metal2vulkan/src/tests/engine_identity_contain.rs b/crates/metal2vulkan/src/tests/engine_identity_contain.rs
+index f6de3c3d800b96dec392d7f84c4d810be6a5cc3d..89e3e06a66bad4b68522fb4406bda154520f3c94 100644
+--- a/crates/metal2vulkan/src/tests/engine_identity_contain.rs
++++ b/crates/metal2vulkan/src/tests/engine_identity_contain.rs
+@@ -27,7 +27,7 @@ use crate::lower::dispatch::region_bytes;
+ use crate::pipeline::interface::PushLoc;
+ use crate::pipeline::sym::{PushField, SlotClass, SlotRef, Stage};
+ use crate::pipeline::testing::{
+-    compile_kept, link_and_validate, llvm_assemble, llvm_assemble_text, AssembleError,
++    compile_kept, link_and_validate, llvm_assemble_text, AssembleError,
+ };
+ use crate::spirv::interp::{run, Buffer, Config, Resources};
+ 
+@@ -74,15 +74,9 @@ entry:\n\
+         .to_owned()
+ }
+ 
+-/// The kernel assembled in a scratch directory of its own, removed once `llvm-as` is done.
++/// The assembled containment kernel.
+ fn assemble() -> Option<Vec<u8>> {
+-    let dir = std::env::temp_dir().join(format!("m2v-contain-{}", std::process::id()));
+-    std::fs::create_dir_all(&dir).expect("scratch");
+-    let ll = dir.join("k.ll");
+-    std::fs::write(&ll, contain_kernel()).expect("write");
+-    let r = llvm_assemble(&ll);
+-    let _ = std::fs::remove_dir_all(&dir);
+-    match r {
++    match llvm_assemble_text(&contain_kernel()) {
+         Ok(b) => Some(b),
+         Err(AssembleError::Missing(why)) => {
+             eprintln!("SKIPPED: {why}");
+@@ -119,6 +113,7 @@ pub(super) fn accesses(words: &[u32]) -> ([usize; 2], [usize; 2]) {
+     const TYPE_POINTER: u32 = 32;
+     const PHYSICAL_STORAGE_BUFFER: u32 = 5349;
+     const CONVERT_U_TO_PTR: u32 = 120;
++    const BITCAST: u32 = 124;
+     const ACCESS_CHAIN: u32 = 65;
+     const SELECT: u32 = 169;
+     const LOAD: u32 = 61;
+@@ -147,7 +142,7 @@ pub(super) fn accesses(words: &[u32]) -> ([usize; 2], [usize; 2]) {
+     for (op, i) in insts() {
+         match op {
+             LABEL => block = i[1],
+-            CONVERT_U_TO_PTR if pointers.contains(&i[1]) => {
++            CONVERT_U_TO_PTR | BITCAST if pointers.contains(&i[1]) => {
+                 bases.insert(i[2], selects.contains(&i[3]));
+             }
+             ACCESS_CHAIN => {
+diff --git a/crates/metal2vulkan/src/tests/engine_identity_icb.rs b/crates/metal2vulkan/src/tests/engine_identity_icb.rs
+index aad6c9ab64639fb568685fc9f90447537176992c..887f802453c09d9a050351a874d2be25fe313342 100644
+--- a/crates/metal2vulkan/src/tests/engine_identity_icb.rs
++++ b/crates/metal2vulkan/src/tests/engine_identity_icb.rs
+@@ -52,8 +52,8 @@ use crate::spirv::testing::check_words_valid;
+ 
+ use super::engine_word_phases::{bounds_word, slot_word};
+ 
+-/// Profiles with `bufferDeviceAddress` and `shaderInt64`.
+-const PROFILES: [&str; 2] = ["lavapipe", "moltenvk-m3"];
++/// Profiles with `bufferDeviceAddress`, with and without `shaderInt64`.
++const PROFILES: [&str; 3] = ["lavapipe", "moltenvk-m3", "runtime-floor"];
+ 
+ /// The bitcode of the engine fixture `name`, or `None` (printed) where `llvm-as` is missing.
+ fn assemble(name: &str) -> Option<Vec<u8>> {
+diff --git a/crates/metal2vulkan/src/tests/engine_identity_pointers.rs b/crates/metal2vulkan/src/tests/engine_identity_pointers.rs
+index ca7b776dd454377a3b9e375ad0b697a550828502..5398a0d120684ae861c98a79768288da6dfc2296 100644
+--- a/crates/metal2vulkan/src/tests/engine_identity_pointers.rs
++++ b/crates/metal2vulkan/src/tests/engine_identity_pointers.rs
+@@ -565,17 +565,32 @@ define void @slots_only(ptr addrspace(1) noundef "air-buffer-no-alias" %src, ptr
+ "#;
+ 
+ /// The null floor's compares in serialized module `words`: each `OpUGreaterThanEqual` against a
+-/// 64-bit constant of `lower::access::dynamic::NULL_FLOOR`.
++/// scalar or low-word constant of `lower::access::dynamic::NULL_FLOOR`.
+ fn floor_compares(words: &[u32]) -> usize {
+     use super::engine_identity_contain::insts;
+     use crate::lower::access::dynamic::NULL_FLOOR;
+     const CONSTANT: u32 = 43;
++    const CONSTANT_COMPOSITE: u32 = 44;
++    const COMPOSITE_CONSTRUCT: u32 = 80;
++    const COMPOSITE_EXTRACT: u32 = 81;
+     const UGREATER_THAN_EQUAL: u32 = 174;
+     let floor = [NULL_FLOOR as u32, (NULL_FLOOR >> 32) as u32];
+-    let floors: Vec<u32> = insts(words)
+-        .filter(|(op, i)| *op == CONSTANT && i.len() == 5 && i[3..] == floor)
+-        .map(|(_, i)| i[2])
+-        .collect();
++    let mut floors = std::collections::BTreeSet::new();
++    let mut pairs = std::collections::BTreeSet::new();
++    for (op, i) in insts(words) {
++        match op {
++            CONSTANT if i[3..] == floor || i[3..] == floor[..1] => {
++                floors.insert(i[2]);
++            }
++            CONSTANT_COMPOSITE | COMPOSITE_CONSTRUCT if i.len() == 5 && floors.contains(&i[3]) => {
++                pairs.insert(i[2]);
++            }
++            COMPOSITE_EXTRACT if i[4] == 0 && pairs.contains(&i[3]) => {
++                floors.insert(i[2]);
++            }
++            _ => {}
++        }
++    }
+     insts(words)
+         .filter(|(op, i)| *op == UGREATER_THAN_EQUAL && floors.contains(&i[4]))
+         .count()
+diff --git a/crates/metal2vulkan/src/tests/engine_identity_spill.rs b/crates/metal2vulkan/src/tests/engine_identity_spill.rs
+index 5329244dfe6d94893277578d5bf12798a042d38f..7d0994f5fa85a3d967eed23965bd35ee0eeb6f3f 100644
+--- a/crates/metal2vulkan/src/tests/engine_identity_spill.rs
++++ b/crates/metal2vulkan/src/tests/engine_identity_spill.rs
+@@ -227,7 +227,7 @@ fn a_vertex_function_past_its_share_spills_the_checks_fields_into_its_block() {
+         }
+         let lines = spilled_lines(&plan.push);
+         assert_eq!(
+-            block_loads(&text),
++            block_loads(&text, &plan.push),
+             (lines, lines, lines),
+             "{stem}: each 16-byte line of the spilled fields loaded once, in the function's \
+              first block, as a uvec4 aligned 16 through a NonWritable block:\n{}",
+@@ -236,15 +236,20 @@ fn a_vertex_function_past_its_share_spills_the_checks_fields_into_its_block() {
+     }
+ }
+ 
+-/// The loads through a parameter block's address in disassembly `text`: a `ulong` loaded from the
+-/// push block (or that load selected against the `ulong` null by the floor's tail's test, the form
+-/// `lower::push::fold_never_pushed` folds it in), plus a constant (none for the block's first
+-/// line, where the sum may fold), made a pointer to a one-member block (`OpConvertUToPtr`), whose
+-/// member is loaded. Their number, how many of them lie in a function's first block, and how many
++/// The loads through the pushed parameter block address, optionally tail-selected and
++/// offset, then converted with `OpConvertUToPtr` or bitcast from a word pair.
++/// Their number, how many of them lie in a function's first block, and how many
+ /// read a 16-byte line: a `uvec4`, `Aligned 16`, through a block whose member is `NonWritable`.
+-fn block_loads(text: &str) -> (usize, usize, usize) {
++fn block_loads(text: &str, placement: &PushPlacement) -> (usize, usize, usize) {
+     use std::collections::{BTreeMap, BTreeSet};
++    let base_member = placement
++        .fields
++        .iter()
++        .filter(|f| matches!(f.loc, PushLoc::Push { .. }))
++        .position(|f| f.field == PushField::ArgumentTableAddress)
++        .expect("pushed parameter block address");
+     let (mut push, mut chains, mut bases) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
++    let (mut indices, mut address_words) = (BTreeSet::new(), BTreeSet::new());
+     let (mut constants, mut blocks, mut nulls) =
+         (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+     let (mut pointees, mut read_only, mut members) =
+@@ -271,18 +276,21 @@ fn block_loads(text: &str) -> (usize, usize, usize) {
+             [id, "=", "OpConstant", "%ulong", _] => {
+                 constants.insert(id);
+             }
+-            [id, "=", "OpConstantNull", "%ulong"] => {
++            [id, "=", "OpConstant", "%uint", index] if index.parse() == Ok(base_member) => {
++                indices.insert(id);
++            }
++            [id, "=", "OpConstantNull", "%ulong" | "%v2uint"] => {
+                 nulls.insert(id);
+             }
+-            [id, "=", "OpAccessChain" | "OpInBoundsAccessChain", _, var, ..]
+-                if push.contains(var) =>
++            [id, "=", "OpAccessChain" | "OpInBoundsAccessChain", _, var, index]
++                if push.contains(var) && indices.contains(index) =>
+             {
+                 chains.insert(id);
+             }
+-            [id, "=", "OpLoad", "%ulong", chain, ..] if chains.contains(chain) => {
++            [id, "=", "OpLoad", "%ulong" | "%v2uint", chain, ..] if chains.contains(chain) => {
+                 bases.insert(id);
+             }
+-            [id, "=", "OpSelect", "%ulong", _, null, base]
++            [id, "=", "OpSelect", "%ulong" | "%v2uint", _, null, base]
+                 if nulls.contains(null) && bases.contains(base) =>
+             {
+                 bases.insert(id);
+@@ -293,7 +301,30 @@ fn block_loads(text: &str) -> (usize, usize, usize) {
+             {
+                 blocks.insert(id);
+             }
+-            [id, "=", "OpConvertUToPtr", ty, at] if bases.contains(at) || blocks.contains(at) => {
++            [id, "=", "OpCompositeExtract", "%uint", base, "0" | "1"] if bases.contains(base) => {
++                address_words.insert(id);
++            }
++            [id, "=", "OpIAddCarry", _, a, _] if address_words.contains(a) => {
++                address_words.insert(id);
++            }
++            [id, "=", "OpCompositeExtract", "%uint", sum, "0" | "1"]
++                if address_words.contains(sum) =>
++            {
++                address_words.insert(id);
++            }
++            [id, "=", "OpIAdd", "%uint", a, b]
++                if address_words.contains(a) && address_words.contains(b) =>
++            {
++                address_words.insert(id);
++            }
++            [id, "=", "OpCompositeConstruct", "%v2uint", lo, hi]
++                if address_words.contains(lo) && address_words.contains(hi) =>
++            {
++                blocks.insert(id);
++            }
++            [id, "=", "OpConvertUToPtr" | "OpBitcast", ty, at]
++                if pointees.contains_key(ty) && (bases.contains(at) || blocks.contains(at)) =>
++            {
+                 members.insert(id, pointees.get(ty).copied());
+             }
+             [id, "=", "OpAccessChain" | "OpInBoundsAccessChain", _, block, _]
+@@ -330,9 +361,15 @@ fn spilled_lines(p: &PushPlacement) -> usize {
+ fn pointer_lines(text: &str) -> String {
+     (text.lines())
+         .filter(|l| {
+-            ["PushConstant", "OpConvertUToPtr", "OpIAdd %ulong"]
+-                .iter()
+-                .any(|k| l.contains(k))
++            [
++                "PushConstant",
++                "OpConvertUToPtr",
++                "OpBitcast",
++                "OpIAdd %ulong",
++                "OpIAddCarry",
++            ]
++            .iter()
++            .any(|k| l.contains(k))
+         })
+         .take(60)
+         .collect::<Vec<_>>()
+diff --git a/crates/metal2vulkan/src/tests/engine_index_words.rs b/crates/metal2vulkan/src/tests/engine_index_words.rs
+index 48635c4e45b72882d6f100861d2879bd34401326..b26f6622bce0c36349a0abf2d0f520f1d2e1750d 100644
+--- a/crates/metal2vulkan/src/tests/engine_index_words.rs
++++ b/crates/metal2vulkan/src/tests/engine_index_words.rs
+@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
+ use crate::air;
+ use crate::air::ir::Value;
+ use crate::budget::{Budget, Meter, LEDGER_BYTES};
+-use crate::device::DeviceProfile;
+-use crate::error::{Error, Limit};
++use crate::device::{DeviceProfile, VkFeature};
++use crate::error::{Capability, Error, Feature, Limit, Unsupported};
+ use crate::lower::access::index::index_values;
+ use crate::lower::select::Plan;
+ use crate::memory::static_root::analyze_memory;
+@@ -270,8 +270,8 @@ fn an_index_word_used_in_other_blocks_crosses_as_a_word() {
+     }
+ }
+ 
+-/// `i64` arithmetic that is not an index word keeps its 64-bit form, a native `u64`, on every
+-/// profile; none uses `arith.index_word`, and each passes L3.
++/// Arithmetic that is not an index word keeps its native `u64` form and passes L3 when
++/// `shaderInt64` is enabled, and is refused with the missing capability otherwise.
+ #[test]
+ fn index_arithmetic_with_other_uses_or_operators_keeps_64_bits() {
+     let cases = [
+@@ -303,6 +303,21 @@ fn index_arithmetic_with_other_uses_or_operators_keeps_64_bits() {
+         };
+         for stem in PROFILES {
+             let p = profile_with(stem);
++            if !p
++                .fields()
++                .enabled
++                .features
++                .contains(&VkFeature::ShaderInt64)
++            {
++                let Err(Error::Unsupported(actual)) = compile(&bc, name, &p) else {
++                    panic!("{name} {stem}: expected an Int64 refusal");
++                };
++                let expected =
++                    Unsupported::needs(Feature::Int64, Capability::Feature(VkFeature::ShaderInt64));
++                assert_eq!(actual.feature, expected.feature, "{name} {stem}");
++                assert_eq!(actual.needs, expected.needs, "{name} {stem}");
++                continue;
++            }
+             let a = compile(&bc, name, &p).unwrap_or_else(|e| panic!("{name} {stem}: {e}"));
+             assert!(
+                 !a.strategies.entries.contains_key("arith.index_word"),
+diff --git a/crates/metal2vulkan/src/tests/engine_mesh.rs b/crates/metal2vulkan/src/tests/engine_mesh.rs
+index 9d8649ad2e750a22da07942a9a84566d49e51c2b..70ac6cc3497d366560d98a6d92bfd0742c5fb353 100644
+--- a/crates/metal2vulkan/src/tests/engine_mesh.rs
++++ b/crates/metal2vulkan/src/tests/engine_mesh.rs
+@@ -465,6 +465,30 @@ fn a_mesh_pipeline_without_an_object_function_draws_through_a_launcher() {
+     }
+ }
+ 
++#[test]
++fn the_mesh_launcher_does_not_require_shader_int64() {
++    use crate::pipeline::link::mesh::Launcher;
++    use crate::spirv::testing::check_words_valid;
++
++    let mut desc = crate::pipeline::testing::description("lavapipe").expect("profile");
++    desc.features.remove(&VkFeature::ShaderInt64);
++    let dev = crate::device::Device::from_queries(desc).expect("device");
++    let launcher = Launcher {
++        push_offset: 0,
++        payload: None,
++        limits: ([32; 3], 32),
++    };
++    let (stage, requirements) = launcher
++        .stage(
++            &std::collections::BTreeMap::new(),
++            dev.profile(),
++            &mut meter(),
++        )
++        .expect("launcher");
++    assert!(!requirements.features.contains(&VkFeature::ShaderInt64));
++    check_words_valid(&stage.spirv, &requirements, dev.profile()).expect("valid launcher");
++}
++
+ /// A mesh render pipeline states each stage's thread maximum by Metal's rule, before any device
+ /// limit (`GraphicsState::max_total_threads_per_object_threadgroup` and
+ /// `max_total_threads_per_mesh_threadgroup`): the threads of the descriptor's required size where
 diff --git a/scripts/regen-device-profiles/regen_device_profiles.py b/scripts/regen-device-profiles/regen_device_profiles.py
-index 91e70971352a63723f1d50fd34a13a06f33c51a8..7336d0468402a713df10538b1b7fcb85765ef617 100755
+index 91e70971352a63723f1d50fd34a13a06f33c51a8..616a472ec53212657cb64125d26e819d76a383c2 100755
 --- a/scripts/regen-device-profiles/regen_device_profiles.py
 +++ b/scripts/regen-device-profiles/regen_device_profiles.py
-@@ -104,7 +104,6 @@ RUNTIME_FLOOR = {
+@@ -104,18 +104,17 @@ RUNTIME_FLOOR = {
      "extensions": {
          "VK_KHR_swapchain": 1,
          "VK_EXT_robustness2": 1,
@@ -1026,7 +4819,11 @@ index 91e70971352a63723f1d50fd34a13a06f33c51a8..7336d0468402a713df10538b1b7fcb85
          "VK_EXT_line_rasterization": 1,
      },
      "features": {
-@@ -115,7 +114,7 @@ RUNTIME_FLOOR = {
+         "VkPhysicalDeviceFeatures": {member: True for member in (
+-            "shaderInt64", "shaderSampledImageArrayDynamicIndexing",
++            "shaderSampledImageArrayDynamicIndexing",
+             "shaderStorageImageArrayDynamicIndexing", "shaderStorageImageWriteWithoutFormat",
+             "shaderStorageImageExtendedFormats", "samplerAnisotropy",
              "shaderImageGatherExtended", "shaderInt16", "independentBlend",
              "fragmentStoresAndAtomics", "logicOp", "fullDrawIndexUint32", "imageCubeArray",
              "depthBiasClamp", "drawIndirectFirstInstance", "depthClamp", "shaderClipDistance",

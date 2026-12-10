@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="share_gpu_logs"
+        android:shortcutShortLabel="@string/gpu_share_logs">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.idroid.panel"
+            android:targetClass="dev.idroid.panel.GpuLogShare" />
+    </shortcut>
+</shortcuts>
