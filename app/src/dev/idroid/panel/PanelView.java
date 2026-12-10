@@ -9,7 +9,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.MotionEvent;
@@ -85,6 +87,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PanelView(Context context) {
         super(context);
+        if (Build.VERSION.SDK_INT >= 34) setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -106,6 +109,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        Log.i("iDroid", "panel surfaceCreated");
         synchronized (lock) {
             surfaceReady = true;
             downSince = SystemClock.uptimeMillis();  // nobody saw how long it has been down
@@ -118,12 +122,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        Log.i("iDroid", "panel surfaceChanged: " + width + "x" + height + " format " + format);
         layoutScreen(width, height);
         draw();
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        Log.i("iDroid", "panel surfaceDestroyed");
         DisplayLink.surface(null);
         synchronized (lock) {
             surfaceReady = false;

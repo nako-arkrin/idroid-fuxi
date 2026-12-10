@@ -63,10 +63,10 @@ class DisplayOut {
   uint32_t width() const { return width_; }
   uint32_t height() const { return height_; }
 
-  // Whether the app shows what is presented now.
-  bool showing() {
+  // Whether the app receives frames, immediately or when its surface returns.
+  bool connected() {
     std::lock_guard<std::mutex> hold(lock_);
-    return link_ >= 0 && showing_;
+    return link_ >= 0;
   }
 
   // How many pictures the library has drawn into the window so far.
@@ -97,26 +97,55 @@ class DisplayOut {
   // The reader's thread: a frame the library presented.
   void image_available() {
     std::lock_guard<std::mutex> hold(lock_);
+    acquire_image();
+  }
+
+  void acquire_image() {  // lock_ held
     AImage* image = nullptr;
     int fence = -1;
     media_status_t r = AImageReader_acquireNextImageAsync(reader_, &image, &fence);
-    if (r == AMEDIA_IMGREADER_MAX_IMAGES_ACQUIRED && !held_.empty()) {
-      // The app holds every image: the oldest goes back, whatever shows it.
-      AImage_delete(held_.begin()->second);
-      held_.erase(held_.begin());
-      ++forced_;
-      r = AImageReader_acquireNextImageAsync(reader_, &image, &fence);
-    }
+    acquire_pending_ = r == AMEDIA_IMGREADER_MAX_IMAGES_ACQUIRED;
+    if (acquire_pending_ || r == AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE) return;
     if (r != AMEDIA_OK || !image) {
       if (++failures_ <= 5) say_("the display: no image of a presented frame (%d)", r);
       return;
     }
     ++drawn_;
     drawn_changed_.notify_all();
+    if (link_ < 0) {
+      AImage_deleteAsync(image, fence);
+      ++dropped_;
+      return;
+    }
+    if (!showing_) {
+      remember(image, fence);
+      return;
+    }
+    send_image(image, fence);
+  }
+
+  void remember(AImage* image, int fence) {  // lock_ held
+    if (pending_) {
+      AImage_deleteAsync(pending_, pending_fence_);
+      if (image) ++superseded_;
+    }
+    pending_ = image;
+    pending_fence_ = fence;
+  }
+
+  void show_pending() {  // lock_ held
+    if (!pending_) return;
+    AImage* image = pending_;
+    int fence = pending_fence_;
+    pending_ = nullptr;
+    pending_fence_ = -1;
+    send_image(image, fence);
+  }
+
+  void send_image(AImage* image, int fence) {  // lock_ held
     AHardwareBuffer* buffer = nullptr;
-    if (link_ < 0 || !showing_ || AImage_getHardwareBuffer(image, &buffer) != AMEDIA_OK || !buffer) {
-      if (fence >= 0) close(fence);
-      AImage_delete(image);
+    if (AImage_getHardwareBuffer(image, &buffer) != AMEDIA_OK || !buffer) {
+      AImage_deleteAsync(image, fence);
       ++dropped_;
       return;
     }
@@ -152,21 +181,22 @@ class DisplayOut {
       }
       ok = sendmsg(link_, &msg, MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof p);
     }
-    if (fence >= 0) close(fence);
     if (!ok) {
-      AImage_delete(image);
+      AImage_deleteAsync(image, fence);
       ++dropped_;
       return;
     }
+    if (fence >= 0) close(fence);
     held_[seq] = image;
+    awaiting_frame_ = false;
     ++frames_;
     const double t = now();
     if (!since_) since_ = t;
     if (t - since_ >= 1.0) {
-      say_("the display: %u frames to the app in %.2f s (%u presents asked, %u released, %u dropped, %u taken "
-          "back, %zu held)",
-          frames_, t - since_, presented_, released_, dropped_, forced_, held_.size());
-      since_ = t, frames_ = presented_ = released_ = dropped_ = forced_ = 0;
+      say_("the display: %u frames to the app in %.2f s (%u presents asked, %u released, %u dropped, "
+           "%u superseded while detached, %zu held)",
+          frames_, t - since_, presented_, released_, dropped_, superseded_, held_.size());
+      since_ = t, frames_ = presented_ = released_ = dropped_ = superseded_ = 0;
     }
   }
 
@@ -174,7 +204,9 @@ class DisplayOut {
     for (auto& [seq, image] : held_) AImage_delete(image);
     held_.clear();
     sent_.clear();
+    remember(nullptr, -1);
     showing_ = false;
+    awaiting_frame_ = true;
   }
 
   // The relay, for as long as it lives, again and again: the app may come and go.
@@ -204,6 +236,7 @@ class DisplayOut {
         std::lock_guard<std::mutex> hold(lock_);
         link_ = sv[0];
       }
+      bool first = true;
       for (;;) {
         DisplayPacket p;
         ssize_t n;
@@ -214,20 +247,29 @@ class DisplayOut {
         if (p.magic == kDisplayReleased) {
           auto it = held_.find(p.a);
           if (it != held_.end()) {
-            AImage_delete(it->second);
+            AImage* image = it->second;
             held_.erase(it);
             ++released_;
+            if (p.b && awaiting_frame_ && !pending_) {
+              remember(image, -1);
+              if (showing_) show_pending();
+            } else {
+              AImage_delete(image);
+            }
+            if (acquire_pending_) acquire_image();
           }
         } else if (p.magic == kDisplayShowing) {
           const bool showing = p.a != 0;
-          if (showing != showing_) say_("the display: the app %s", showing ? "shows it" : "has no surface");
-          if (!showing) forget_link();  // (its buffers stay known to it, but cost little to send again)
+          if (first || showing != showing_) surface_change(showing, first ? "relay attached" : "surface callback");
+          first = false;
           showing_ = showing;
+          if (showing_) show_pending();
+          else awaiting_frame_ = true;
         }
       }
       {
         std::lock_guard<std::mutex> hold(lock_);
-        if (showing_) say_("the display: the app is gone");
+        if (showing_) surface_change(false, "relay disconnected");
         link_ = -1;
         forget_link();
       }
@@ -245,6 +287,15 @@ class DisplayOut {
     }
   }
 
+  void surface_change(bool showing, const char* source) {
+    if (showing) ++surface_regains_;
+    else if (showing_) ++surface_losses_;
+    const double unix_s =
+        std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    say_("the display: the app %s (unix %.3f, losses %u, gains %u, %s)",
+         showing ? "shows it" : "has no surface", unix_s, surface_losses_, surface_regains_, source);
+  }
+
   void (*say_)(const char* fmt, ...);
   uint32_t width_ = 0, height_ = 0;
   std::string relay_;
@@ -256,9 +307,13 @@ class DisplayOut {
   uint64_t drawn_ = 0;  // images the library queued
   int link_ = -1;
   bool showing_ = false;
+  bool awaiting_frame_ = true, acquire_pending_ = false;
+  AImage* pending_ = nullptr;
+  int pending_fence_ = -1;
   std::set<uint64_t> sent_;          // the buffers this link's app knows
   std::map<uint32_t, AImage*> held_;  // the frames the app has, by sequence
   uint32_t seq_ = 0;
   double since_ = 0;
-  uint32_t frames_ = 0, presented_ = 0, released_ = 0, dropped_ = 0, forced_ = 0, failures_ = 0;
+  uint32_t frames_ = 0, presented_ = 0, released_ = 0, dropped_ = 0, superseded_ = 0, failures_ = 0;
+  uint32_t surface_losses_ = 0, surface_regains_ = 0;
 };

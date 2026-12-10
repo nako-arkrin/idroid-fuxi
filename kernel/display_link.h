@@ -20,9 +20,10 @@
 //              signals once the GPU has finished drawing it.
 // App to host:
 //   released:  'IDRL', sequence. The frame is off the screen (or was never shown): the host may
-//              draw into its buffer again.
+//              draw into its buffer again. The next word is 1 if the frame was detached with
+//              its surface, so the host can replay it on the replacement surface.
 //   showing:   'IDSH', 1 or 0. Whether the app has a surface to show frames on: sent as the
-//              link begins and at each change. While it has none the host sends no frame.
+//              link begins and at each change. While it has none the host retains its latest frame.
 //
 // Plain C, so the app's native side, the relay and the host all include it.
 #pragma once

@@ -396,6 +396,104 @@ index 0000000000000000000000000000000000000000..a16148bc24947e20f7b54375596e922f
 +pub(crate) fn guarded<T>(call: impl FnOnce() -> T) -> Result<T, i32> {
 +    Ok(call())
 +}
+diff --git a/crates/metal2vulkan-runtime/src/encoder.rs b/crates/metal2vulkan-runtime/src/encoder.rs
+index 61436ec22b3bc94465caddd4170489a790cd131a..f40a3038700dcc5322532ae4146e489a9273780b 100644
+--- a/crates/metal2vulkan-runtime/src/encoder.rs
++++ b/crates/metal2vulkan-runtime/src/encoder.rs
+@@ -17,7 +17,7 @@ use crate::function_table::VisibleFunctionTable;
+ use crate::hazard::{Access, Dependency};
+ use crate::indirect::IndirectCommandBuffer;
+ use crate::kept::{Handle, Lent, Uncounted};
+-use crate::kernel_map::Chroma;
++use crate::kernel_map::{Chroma, StorageSlots};
+ use crate::memory::BlockId;
+ use crate::over::{self, Reached, Span};
+ use crate::pipeline::{
+@@ -1308,7 +1308,7 @@ impl ComputeCommandEncoder {
+             // The texture slots the kernel writes and does not read that are bound to an 8-bit
+             // sRGB texture's UNORM twin, which its sRGB variant encodes; with the first's gap,
+             // where the state has no variant.
+-            let mut srgb = 0u128;
++            let mut storage = StorageSlots::NONE;
+             let mut first = None;
+             let element = |slot, gap: StorageGap| {
+                 Error::Unsupported(Gap::StorageElement {
+@@ -1325,10 +1325,15 @@ impl ComputeCommandEncoder {
+                 let formatless = interface.formatless.contains(&slot);
+                 let unstored = match self.textures.get(slot as usize) {
+                     Some(Some(texture)) if access.writes() && !read && texture.encodes() => {
+-                        srgb |= 1 << slot;
++                        storage.srgb[0] |= 1 << slot;
+                         first = first.or(texture.storage_gap(true, false).map(|gap| (slot, gap)));
+                         None
+                     }
++                    Some(Some(texture)) if stored && texture.bgra_storage(read) => {
++                        storage.bgra[0] |= 1 << slot;
++                        first = first.or(texture.storage_gap(true, read).map(|gap| (slot, gap)));
++                        None
++                    }
+                     Some(Some(texture)) if stored => {
+                         texture.storage_gap(formatless && access.writes(), formatless && read)
+                     }
+@@ -1360,37 +1365,30 @@ impl ComputeCommandEncoder {
+             // 4:2:2 texture it would read.
+             self.facts.variant = match (first, words, chroma.any()) {
+                 (None, 0, false) => None,
+-                (first, words, _) => {
+-                    match state.variant(first.map_or(0, |_| srgb), words, chroma) {
+-                        Some(variant) => {
+-                            let variant = variant?;
+-                            check_alignments(
+-                                &self.core,
+-                                &self.slots,
+-                                &variant.whole.interface,
+-                                false,
+-                            )?;
+-                            Some(variant)
++                (first, words, _) => match state.variant(storage, words, chroma) {
++                    Some(variant) => {
++                        let variant = variant?;
++                        check_alignments(&self.core, &self.slots, &variant.whole.interface, false)?;
++                        Some(variant)
++                    }
++                    None => {
++                        check_alignments(&self.core, &self.slots, interface, false)?;
++                        if chroma.four_two_two() {
++                            return Err(Error::Unsupported(Gap::ChromaPairsUse {
++                                cause: ChromaPairsGap::CompiledFunction,
++                            }));
+                         }
+-                        None => {
+-                            check_alignments(&self.core, &self.slots, interface, false)?;
+-                            if chroma.four_two_two() {
+-                                return Err(Error::Unsupported(Gap::ChromaPairsUse {
+-                                    cause: ChromaPairsGap::CompiledFunction,
+-                                }));
+-                            }
+-                            if chroma.two_plane() {
+-                                return Err(Error::Unsupported(Gap::TwoPlaneUse {
+-                                    cause: TwoPlaneGap::CompiledFunction,
+-                                }));
+-                            }
+-                            match first {
+-                                Some((slot, gap)) => return Err(element(slot, gap)),
+-                                None => None,
+-                            }
++                        if chroma.two_plane() {
++                            return Err(Error::Unsupported(Gap::TwoPlaneUse {
++                                cause: TwoPlaneGap::CompiledFunction,
++                            }));
++                        }
++                        match first {
++                            Some((slot, gap)) => return Err(element(slot, gap)),
++                            None => None,
+                         }
+                     }
+-                }
++                },
+             };
+             // A texture declared written with no storage element, which the kernel may reach
+             // through its storage image beyond its slots.
 diff --git a/crates/metal2vulkan-runtime/src/fill.rs b/crates/metal2vulkan-runtime/src/fill.rs
 index 066945f6a9e8d94b8bf63a2e3608f190c9acba74..b2b179eaa2bcff018fbca5111c4e7eb914911353 100644
 --- a/crates/metal2vulkan-runtime/src/fill.rs
@@ -618,6 +716,71 @@ index ce0d17137ac7e72d8f23b924c25fda476ecf8b31..0ffcae883af1dd67eebfe638020ca541
      // The floor's limits hold the sampled-texture array's second elements
      // (`arrays::SAMPLED_ELEMENTS`): every device that meets it reads attachments.
      let attachment_reads = true;
+diff --git a/crates/metal2vulkan-runtime/src/kernel_map.rs b/crates/metal2vulkan-runtime/src/kernel_map.rs
+index 7a073d61c95272f6c3787bd44a44a9aa1e9be12c..50a663255d505b8c4c42db869528ef83d487a70b 100644
+--- a/crates/metal2vulkan-runtime/src/kernel_map.rs
++++ b/crates/metal2vulkan-runtime/src/kernel_map.rs
+@@ -8,9 +8,14 @@
+ 
+ use crate::counters::{Counters, Gauge, Metric};
+ use crate::device::lock;
++use crate::encoder::TEXTURE_SLOTS;
+ use crate::pipeline::Compiled;
+ use crate::render::RenderCompiled;
+ use metal2vulkan::cache::PipelineKey;
++use metal2vulkan::pipeline::{
++    LoweringInputs, SampledType, SlotClass, SlotRef, Stage, StorageImageChoice, StorageImageClass,
++};
++use metal2vulkan::vk::Format;
+ use std::collections::HashMap;
+ use std::hash::Hash;
+ use std::sync::{Arc, Mutex};
+@@ -41,12 +46,44 @@ pub(crate) const KERNEL_ENTRIES: usize = 1024;
+ pub(crate) struct KernelKey {
+     pub(crate) pipeline: PipelineKey,
+     pub(crate) required: Option<[u32; 3]>,
+-    pub(crate) srgb: [u128; 2],
++    pub(crate) storage: StorageSlots,
+     pub(crate) words: u64,
+     pub(crate) arrays: u8,
+     pub(crate) chroma: Chroma,
+ }
+ 
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
++pub(crate) struct StorageSlots {
++    pub(crate) srgb: [u128; 2],
++    pub(crate) bgra: [u128; 2],
++}
++
++impl StorageSlots {
++    pub(crate) const NONE: Self = Self {
++        srgb: [0; 2],
++        bgra: [0; 2],
++    };
++
++    pub(crate) fn apply(self, inputs: &mut LoweringInputs, stage: Stage, table: usize) {
++        for index in 0..TEXTURE_SLOTS {
++            let slot = SlotRef {
++                stage,
++                class: SlotClass::Texture,
++                index,
++            };
++            if self.srgb[table] >> index & 1 != 0 {
++                inputs.srgb_storage.insert(slot);
++            }
++            if self.bgra[table] >> index & 1 != 0 {
++                let mut choice =
++                    StorageImageChoice::new(Format::UNDEFINED, StorageImageClass::SwizzleBgra);
++                choice.numeric = Some(SampledType::Float);
++                inputs.storage_images.insert(slot, choice);
++            }
++        }
++    }
++}
++
+ /// Where a content's functions read a texture that only a function lowered for it reads as
+ /// Metal's texels. Of `GBGR422` or `BGRG422`, which such a function decodes: `slots`' texture
+ /// slots bound to one, bit `i` slot `i`, the first a kernel's or a vertex function's and the
 diff --git a/crates/metal2vulkan-runtime/src/lib.rs b/crates/metal2vulkan-runtime/src/lib.rs
 index e9d61d2ac604e26ceab20e83f8e39c050ff4c751..cc2e03c2d1bd84b81f4189fa952cc326f228bd33 100644
 --- a/crates/metal2vulkan-runtime/src/lib.rs
@@ -631,10 +794,66 @@ index e9d61d2ac604e26ceab20e83f8e39c050ff4c751..cc2e03c2d1bd84b81f4189fa952cc326
  mod error;
  mod event;
 diff --git a/crates/metal2vulkan-runtime/src/pipeline.rs b/crates/metal2vulkan-runtime/src/pipeline.rs
-index 501fde870372321329312c40629048a296b9b5f9..4fb4d3c6ccb331f61b6eeb84f18b4cc474976339 100644
+index 501fde870372321329312c40629048a296b9b5f9..3a1b510477592d796e5a61d3c68e83bcb93c3e02 100644
 --- a/crates/metal2vulkan-runtime/src/pipeline.rs
 +++ b/crates/metal2vulkan-runtime/src/pipeline.rs
-@@ -1781,10 +1781,23 @@ pub(crate) fn made_through_cache(
+@@ -67,7 +67,7 @@ use crate::encoder::{
+ };
+ use crate::error::{Error, Gap, IndirectCommandsKind, KernelInputKind, Refusal};
+ use crate::hazard::Access;
+-use crate::kernel_map::{Chroma, KernelKey};
++use crate::kernel_map::{Chroma, KernelKey, StorageSlots};
+ use crate::reaper::{Free, Job};
+ use crate::ring::CHUNK;
+ use crate::sampler::{canonical, constexpr_notes, hold_constexpr, release_constexpr};
+@@ -1233,7 +1233,7 @@ impl crate::Device {
+         let key = KernelKey {
+             pipeline: core.translator.compute_pipeline_key(descriptor),
+             required: descriptor.required_threads_per_threadgroup,
+-            srgb: [0; 2],
++            storage: StorageSlots::NONE,
+             words: 0,
+             arrays: 0,
+             chroma: Chroma::default(),
+@@ -1241,7 +1241,11 @@ impl crate::Device {
+         let compiled = match core.kernels.find(&key) {
+             Some(compiled) => compiled,
+             None => {
+-                let compiled = Arc::new(Compiled::of(core, descriptor, (0, 0, Chroma::default()))?);
++                let compiled = Arc::new(Compiled::of(
++                    core,
++                    descriptor,
++                    (StorageSlots::NONE, 0, Chroma::default()),
++                )?);
+                 core.kernels.keep(key.clone(), compiled, &core.counters)
+             }
+         };
+@@ -1285,7 +1289,7 @@ impl Compiled {
+     fn of(
+         core: &Arc<Core>,
+         descriptor: &ComputePipelineDescriptor,
+-        (srgb, words, chroma): (u128, u32, Chroma),
++        (storage, words, chroma): (StorageSlots, u32, Chroma),
+     ) -> Result<Compiled, Error> {
+         let core = Arc::clone(core);
+         let budget = Budget::standard();
+@@ -1302,14 +1306,7 @@ impl Compiled {
+             StageSource::Function(function) => {
+                 let entries = &core.entries;
+                 let mut inputs = descriptor.lowering_inputs();
+-                inputs.srgb_storage = (0..TEXTURE_SLOTS)
+-                    .filter(|&index| srgb >> index & 1 == 1)
+-                    .map(|index| SlotRef {
+-                        stage: Stage::Kernel,
+-                        class: SlotClass::Texture,
+-                        index,
+-                    })
+-                    .collect();
++                storage.apply(&mut inputs, Stage::Kernel, 0);
+                 inputs.word_bound_buffers = (0..BUFFER_SLOTS)
+                     .filter(|&index| words >> index & 1 == 1)
+                     .map(|index| SlotRef {
+@@ -1781,10 +1778,23 @@ pub(crate) fn made_through_cache(
  ) -> Result<vk::Pipeline, Error> {
      let creation = cache::creation(core);
      let began = host_time();
@@ -659,11 +878,181 @@ index 501fde870372321329312c40629048a296b9b5f9..4fb4d3c6ccb331f61b6eeb84f18b4cc4
      let pipeline = made.map_err(|(_, result)| Error::Vulkan { call, result })?[0];
      core.counters.count(Metric::PipelinesCreated);
      core.counters.rise(Gauge::Pipelines);
+@@ -2700,14 +2710,14 @@ impl PipelineInner {
+     /// not.
+     pub(crate) fn variant(
+         &self,
+-        srgb: u128,
++        storage: StorageSlots,
+         words: u32,
+         chroma: Chroma,
+     ) -> Option<Result<Arc<Compiled>, Error>> {
+         let core = self.core();
+         let (descriptor, key) = self.source.as_ref()?;
+         let key = KernelKey {
+-            srgb: [srgb, 0],
++            storage,
+             words: u64::from(words),
+             chroma,
+             ..key.clone()
+@@ -2722,13 +2732,12 @@ impl PipelineInner {
+         if chroma.two_plane() {
+             core.counters.count(Metric::TwoPlaneContents);
+         }
+-        let made =
+-            Compiled::of(core, descriptor, (srgb, words, chroma)).and_then(
+-                |compiled| match covers(&self.compiled.whole.interface, &compiled.whole.interface) {
+-                    true => Ok(core.kernels.keep(key, Arc::new(compiled), &core.counters)),
+-                    false => Err(gap(KernelInputKind::ConstexprSampler)),
+-                },
+-            );
++        let made = Compiled::of(core, descriptor, (storage, words, chroma)).and_then(|compiled| {
++            match covers(&self.compiled.whole.interface, &compiled.whole.interface) {
++                true => Ok(core.kernels.keep(key, Arc::new(compiled), &core.counters)),
++                false => Err(gap(KernelInputKind::ConstexprSampler)),
++            }
++        });
+         (core.counters).translation_at_encode(host_time().saturating_sub(began));
+         Some(made)
+     }
 diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
-index 63b1cdd6a74d4c71449f439f00995abbffec951f..655b666da34542a19911363e83e7342b537d774f 100644
+index 63b1cdd6a74d4c71449f439f00995abbffec951f..06efe36b30c812d26857d5a8207d65b03e26ff4e 100644
 --- a/crates/metal2vulkan-runtime/src/render.rs
 +++ b/crates/metal2vulkan-runtime/src/render.rs
-@@ -2909,12 +2909,37 @@ impl RenderCompiled {
+@@ -90,12 +90,12 @@ use crate::cache::{self, Lowerings};
+ use crate::counters::{Counters, FirstUse, Gauge, Metric};
+ use crate::depth_stencil::EVERY_FRAGMENT;
+ use crate::device::{lock, Core};
+-use crate::encoder::{BUFFER_SLOTS, TEXTURE_SLOTS};
++use crate::encoder::BUFFER_SLOTS;
+ use crate::error::{
+     DrawInputCause, Error, Gap, Refusal, RenderPipelineKind, StageGap, WorkGroupLimit,
+ };
+ use crate::hazard::Access;
+-use crate::kernel_map::{Chroma, KernelKey};
++use crate::kernel_map::{Chroma, KernelKey, StorageSlots};
+ use crate::pass::Pass;
+ use crate::pipeline::{
+     access, loaded, lower, made_through_cache, number_samplers, of_the_device,
+@@ -525,7 +525,7 @@ pub(crate) struct RenderCompiled {
+     /// encodes sRGB writes at, as
+     /// [`Device::render_pipeline_state`](crate::Device::render_pipeline_state) takes them, which
+     /// its depth range twin is made for too.
+-    content: (u8, u64, [u128; 2], Chroma),
++    content: (u8, u64, StorageSlots, Chroma),
+     /// The content's depth range twin ([`RenderPipelineState::folded`]), made at the first draw
+     /// that needs it and held as long as the content: no map of its own keeps it. Or the
+     /// translator's refusal of it, which every later such draw answers without lowering again.
+@@ -1074,7 +1074,7 @@ impl crate::Device {
+         let stages = std::iter::once(&descriptor.vertex).chain(&descriptor.fragment);
+         (self.render_pipeline_state(
+             descriptor,
+-            (0, 0, [0; 2], Chroma::default(), false),
++            (0, 0, StorageSlots::NONE, Chroma::default(), false),
+             sampler_ids,
+         ))
+         .map_err(|error| error.of_stages(stages))
+@@ -1191,7 +1191,7 @@ impl crate::Device {
+     fn render_pipeline_state(
+         &self,
+         descriptor: &RenderPipelineDescriptor,
+-        (arrays, words, srgb, chroma, encode): (u8, u64, [u128; 2], Chroma, bool),
++        (arrays, words, storage, chroma, encode): (u8, u64, StorageSlots, Chroma, bool),
+         sampler_ids: impl FnOnce(&[NumberedSampler]) -> Result<Vec<u32>, Error>,
+     ) -> Result<RenderPipelineState, Error> {
+         refuse(descriptor)?;
+@@ -1199,7 +1199,7 @@ impl crate::Device {
+         let key = KernelKey {
+             pipeline: core.translator.queried_render_descriptor_key(descriptor),
+             required: None,
+-            srgb,
++            storage,
+             words,
+             arrays,
+             chroma,
+@@ -1219,12 +1219,13 @@ impl crate::Device {
+                     let content = key.pipeline.digest();
+                     // A content for a pass's 2D arrays or for its draws' bindings has no record of
+                     // its own.
+-                    let own = (arrays, words, srgb, chroma.any()) == (0, 0, [0; 2], false);
++                    let own =
++                        (arrays, words, storage, chroma.any()) == (0, 0, StorageSlots::NONE, false);
+                     let record = match own {
+                         true => recorded(core, descriptor, content),
+                         false => None,
+                     };
+-                    let made_for = (arrays, words, srgb, chroma);
++                    let made_for = (arrays, words, storage, chroma);
+                     // The lowerings a record names, or those made now, which a content of its own
+                     // keeps in its record, its no inputs form's fragment lowering with them where
+                     // it needs one ([`Bare`]).
+@@ -1948,7 +1949,7 @@ fn lower_stages(
+ fn lowered_content(
+     core: &Core,
+     descriptor: &RenderPipelineDescriptor,
+-    (arrays, words, srgb, chroma): (u8, u64, [u128; 2], Chroma),
++    (arrays, words, storage, chroma): (u8, u64, StorageSlots, Chroma),
+     (fold, inputs): (bool, bool),
+     budget: &Budget,
+ ) -> Result<(RenderPipelineDescriptor, Lowerings), Error> {
+@@ -1970,19 +1971,9 @@ fn lowered_content(
+             })
+             .collect()
+     };
+-    let encoded = |stage, slots: u128| {
+-        (0..TEXTURE_SLOTS)
+-            .filter(|&index| slots >> index & 1 == 1)
+-            .map(|index| SlotRef {
+-                stage,
+-                class: SlotClass::Texture,
+-                index,
+-            })
+-            .collect()
+-    };
+     if let Some(inputs) = keys.vertex_inputs.as_mut() {
+         inputs.word_bound_buffers = word_bound(Stage::Vertex, 0);
+-        inputs.srgb_storage = encoded(Stage::Vertex, srgb[0]);
++        storage.apply(inputs, Stage::Vertex, 0);
+         inputs.chroma_pairs = crate::pipeline::chroma_slots(Stage::Vertex, chroma.slots[0]);
+         inputs.chroma_handles = chroma.handles;
+         inputs.two_plane_slots = crate::pipeline::chroma_slots(Stage::Vertex, chroma.planes[0]);
+@@ -1991,7 +1982,7 @@ fn lowered_content(
+     if let Some(inputs) = keys.fragment_inputs.as_mut() {
+         inputs.arrayed_fetches = (0..8).filter(|&color| arrays >> color & 1 == 1).collect();
+         inputs.word_bound_buffers = word_bound(Stage::Fragment, 32);
+-        inputs.srgb_storage = encoded(Stage::Fragment, srgb[1]);
++        storage.apply(inputs, Stage::Fragment, 1);
+         inputs.chroma_pairs = crate::pipeline::chroma_slots(Stage::Fragment, chroma.slots[1]);
+         inputs.chroma_handles = chroma.handles;
+         inputs.two_plane_slots = crate::pipeline::chroma_slots(Stage::Fragment, chroma.planes[1]);
+@@ -2067,7 +2058,7 @@ struct Content {
+     /// colours its fragment function fetches through elements holding 2D array views
+     /// ([`Draws::arrays`]), the buffer slots it holds to 4 and the texture slots it encodes sRGB
+     /// writes at; none for a mesh descriptor's.
+-    made_for: (u8, u64, [u128; 2], Chroma),
++    made_for: (u8, u64, StorageSlots, Chroma),
+     /// Whether its fragment function may read `[[position]]`'s z or w
+     /// ([`RenderCompiled::reads_position_depth`]).
+     reads_position_depth: bool,
+@@ -2085,7 +2076,7 @@ impl RenderCompiled {
+     fn of(
+         core: &Arc<Core>,
+         lowered: &RenderPipelineDescriptor,
+-        content: (u8, u64, [u128; 2], Chroma),
++        content: (u8, u64, StorageSlots, Chroma),
+         budget: &Budget,
+         bare: impl FnOnce() -> Result<RenderPipelineDescriptor, Error>,
+     ) -> Result<RenderCompiled, Error> {
+@@ -2146,7 +2137,7 @@ impl RenderCompiled {
+             colors: (d.color_attachments).map(|color| color.map(|c| c.pixel_format)),
+             class: PrimitiveTopologyClass::Unspecified,
+             indirect: d.support_indirect_command_buffers,
+-            made_for: (0, 0, [0; 2], Chroma::default()),
++            made_for: (0, 0, StorageSlots::NONE, Chroma::default()),
+             // A mesh state lowers no function apart from its compile, so a fragment function of
+             // its AIR is taken to read it.
+             reads_position_depth: match &d.fragment {
+@@ -2909,12 +2900,37 @@ impl RenderCompiled {
          if topology == vk::PrimitiveTopology::PATCH_LIST {
              info = info.tessellation_state(&tessellation);
          }
@@ -703,7 +1092,7 @@ index 63b1cdd6a74d4c71449f439f00995abbffec951f..655b666da34542a19911363e83e7342b
      }
  }
  
-@@ -2973,6 +2998,13 @@ fn stage_module(
+@@ -2973,6 +2989,13 @@ fn stage_module(
      // translator's are, for the features device creation enabled.
      let module = unsafe { core.device.create_shader_module(&info, None) }
          .map_err(Error::vulkan("vkCreateShaderModule"))?;
@@ -717,11 +1106,154 @@ index 63b1cdd6a74d4c71449f439f00995abbffec951f..655b666da34542a19911363e83e7342b
      Ok(Module {
          module,
          entry,
+@@ -3040,7 +3063,7 @@ impl RenderPipelineState {
+         let numbered = (&self.inner.compiled.numbered, &self.inner.numbered.ids);
+         let state = device.render_pipeline_state(
+             &descriptor,
+-            (arrays, 0, [0; 2], Chroma::default(), true),
++            (arrays, 0, StorageSlots::NONE, Chroma::default(), true),
+             |samplers| match samplers == numbered.0.as_slice() {
+                 true => Ok(numbered.1.clone()),
+                 false => Err(refused()),
+@@ -3172,7 +3195,7 @@ impl RenderPipelineState {
+     pub(crate) fn for_draws(
+         &self,
+         device: &crate::Device,
+-        (words, srgb, chroma): (u64, [u128; 2], Chroma),
++        (words, storage, chroma): (u64, StorageSlots, Chroma),
+     ) -> Result<RenderPipelineState, Error> {
+         let numbered = (&self.inner.compiled.numbered, &self.inner.numbered.ids);
+         let arrays = self.inner.compiled.draws.arrays;
+@@ -3183,7 +3206,7 @@ impl RenderPipelineState {
+         };
+         device.render_pipeline_state(
+             descriptor,
+-            (arrays, words, srgb, chroma, true),
++            (arrays, words, storage, chroma, true),
+             |samplers| match samplers == numbered.0.as_slice() {
+                 true => Ok(numbered.1.clone()),
+                 false => Err(crate::pipeline::gap(
 diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
-index 61b0456130da71e8dff08825e847f6be9ac3fb5e..18c093fa6ed02e6a83e8e3e68c46e21c662d643d 100644
+index 61b0456130da71e8dff08825e847f6be9ac3fb5e..ecff5bd6411e38eb7caa171e3cea4d859358117d 100644
 --- a/crates/metal2vulkan-runtime/src/render_encoder.rs
 +++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
-@@ -2387,7 +2387,7 @@ impl RenderCommandEncoder {
+@@ -116,7 +116,7 @@ use crate::fence::Fence;
+ use crate::hazard::Access;
+ use crate::indirect::{IndirectCommandBuffer, UNCHECKED_BOUNDS};
+ use crate::kept::{Handle, Lent, Uncounted};
+-use crate::kernel_map::Chroma;
++use crate::kernel_map::{Chroma, StorageSlots};
+ use crate::memory::BlockId;
+ use crate::mesh_draw::{self, Launch, MeshCall, MeshGrid};
+ use crate::over::{self, Reached};
+@@ -362,7 +362,7 @@ impl Facts {
+         tables: &[Tables; TABLES],
+         pass: &Pass,
+         declared: &Declarations,
+-        srgb: [u128; 2],
++        storage: StorageSlots,
+     ) -> Result<(), Error> {
+         self.vertex.clear();
+         for &(binding, index) in &draws.bindings {
+@@ -406,7 +406,9 @@ impl Facts {
+         }
+         for &(table, slot, access) in &draws.textures {
+             // A twin's storage view the content encodes the writes of.
+-            if srgb[table] >> slot & 1 == 1 {
++            if table < storage.srgb.len()
++                && (storage.srgb[table] | storage.bgra[table]) >> slot & 1 == 1
++            {
+                 continue;
+             }
+             let read = draws.storage_reads.contains(&(table, slot));
+@@ -886,7 +888,7 @@ pub struct RenderCommandEncoder {
+     words: u64,
+     /// The texture slots whose writes `pipeline`'s content encodes, as
+     /// [`RenderPipelineState::for_draws`] takes them; 0 where it is `base`.
+-    srgb: [u128; 2],
++    storage: StorageSlots,
+     /// The 4:2:2 textures `pipeline`'s content decodes, as [`RenderPipelineState::for_draws`]
+     /// takes them; none where it is `base`.
+     chroma: Chroma,
+@@ -1033,7 +1035,7 @@ impl CommandBuffer {
+                     pipeline: None,
+                     base: None,
+                     words: 0,
+-                    srgb: [0; 2],
++                    storage: StorageSlots::NONE,
+                     chroma: Chroma::default(),
+                     folded: false,
+                     factors: None,
+@@ -1331,7 +1333,7 @@ impl RenderCommandEncoder {
+         self.pipeline = Some(state.clone());
+         self.base = Some(state);
+         self.words = 0;
+-        self.srgb = [0; 2];
++        self.storage = StorageSlots::NONE;
+         self.chroma = Chroma::default();
+         self.folded = false;
+         self.route_draws();
+@@ -1447,14 +1449,20 @@ impl RenderCommandEncoder {
+         if chroma.plane_handles && !base.lowers_every_stage() {
+             return Err(unplaned());
+         }
+-        let mut srgb = [0u128; 2];
++        let mut storage = StorageSlots::NONE;
+         for &(table, slot, access) in &draws.textures {
+-            let encodes = lowered[table]
+-                && access.writes()
+-                && !draws.storage_reads.contains(&(table, slot))
+-                && (self.tables[table].texture(slot)).is_some_and(|t| t.encodes());
+-            if encodes {
+-                srgb[table] |= 1 << slot;
++            let Some(texture) = self.tables[table]
++                .texture(slot)
++                .filter(|_| table < storage.srgb.len() && lowered[table])
++            else {
++                continue;
++            };
++            let read = draws.storage_reads.contains(&(table, slot));
++            if access.writes() && !read && texture.encodes() {
++                storage.srgb[table] |= 1 << slot;
++            }
++            if (access != Access::Read || read) && texture.bgra_storage(read) {
++                storage.bgra[table] |= 1 << slot;
+             }
+         }
+         let mut words = 0;
+@@ -1472,16 +1480,18 @@ impl RenderCommandEncoder {
+             }
+         }
+         let words = words & lowers;
+-        if (words, srgb, chroma, self.fold) == (self.words, self.srgb, self.chroma, self.folded) {
++        if (words, storage, chroma, self.fold)
++            == (self.words, self.storage, self.chroma, self.folded)
++        {
+             return Ok(());
+         }
+-        let drawn = match (words, srgb, chroma.any()) {
+-            (0, [0, 0], false) => base,
++        let drawn = match (words, storage, chroma.any()) {
++            (0, StorageSlots::NONE, false) => base,
+             _ => {
+                 let device = &(self.building.as_ref())
+                     .expect("an encoder holds its command buffer's recording until it ends")
+                     .device;
+-                let made = base.for_draws(device, (words, srgb, chroma))?;
++                let made = base.for_draws(device, (words, storage, chroma))?;
+                 // SAFETY: the encoder holds the borrow, and it ends before its command buffer
+                 // commits.
+                 unsafe { self.building().lend_render_pipeline(&made) }
+@@ -1497,7 +1507,7 @@ impl RenderCommandEncoder {
+         };
+         self.pipeline = Some(drawn);
+         self.words = words;
+-        self.srgb = srgb;
++        self.storage = storage;
+         self.chroma = chroma;
+         self.folded = self.fold;
+         self.push_filled = false;
+@@ -2387,7 +2397,7 @@ impl RenderCommandEncoder {
  
      /// `setViewports:count:`: 1 to 16 viewports, each as [`set_viewport`](Self::set_viewport)
      /// takes it. A vertex function's `[[viewport_array_index]]` selects one per primitive (the
@@ -730,6 +1262,22 @@ index 61b0456130da71e8dff08825e847f6be9ac3fb5e..18c093fa6ed02e6a83e8e3e68c46e21c
      /// the count, as Metal draws it; a draw of any other function takes viewport 0. Each viewport's
      /// scissor is the rectangle of its index, the one rectangle where one is set, and none past the
      /// rectangles set where several are, each cut to the pixels its viewport covers. Metal requires
+@@ -3625,8 +3635,13 @@ impl RenderCommandEncoder {
+         let compiled = &state.inner.compiled;
+         let draws = &compiled.draws;
+         if !self.facts.held {
+-            self.facts
+-                .find(draws, &self.tables, &self.pass, &self.declared, self.srgb)?;
++            self.facts.find(
++                draws,
++                &self.tables,
++                &self.pass,
++                &self.declared,
++                self.storage,
++            )?;
+             // The Shared memory its bound slots write, once for the facts: the bindings are the
+             // same until they change, which finds the facts again (`crate::coherence`).
+             if self.facts.host {
 diff --git a/crates/metal2vulkan-runtime/src/submit.rs b/crates/metal2vulkan-runtime/src/submit.rs
 index 66108619bb8535f99482214ce4087aab59bd03ca..4e6038dd23655a1837c1c361910655fba000e345 100644
 --- a/crates/metal2vulkan-runtime/src/submit.rs
@@ -908,6 +1456,55 @@ index 945e7bf920e5e959858539e5310fac73acf213fc..783db792c22d88733de95285f79a12e0
      device.time_domains = vec![vk::TimeDomainKHR::DEVICE];
      let host = crate::floor::time_domain_name(crate::HOST_DOMAIN);
      let missing = only_missing(&device);
+diff --git a/crates/metal2vulkan-runtime/src/tests/kernel_map.rs b/crates/metal2vulkan-runtime/src/tests/kernel_map.rs
+index 94261c14f207058a65217150efcb89b17c2cf7c0..0f2b714f7fd857fdf43412be2a7f202044a854d0 100644
+--- a/crates/metal2vulkan-runtime/src/tests/kernel_map.rs
++++ b/crates/metal2vulkan-runtime/src/tests/kernel_map.rs
+@@ -13,6 +13,35 @@
+ 
+ use crate::kernel_map::Lru;
+ 
++#[test]
++fn bgra_storage_slots_select_a_swizzled_view_only_for_the_bound_stage() {
++    use crate::kernel_map::StorageSlots;
++    use metal2vulkan::pipeline::{LoweringInputs, SlotClass, SlotRef, Stage, StorageImageClass};
++    use metal2vulkan::vk::Format;
++
++    let slots = StorageSlots {
++        bgra: [1 << 1, 1 << 4],
++        ..StorageSlots::NONE
++    };
++    for (table, stage, index) in [
++        (0, Stage::Kernel, 1),
++        (0, Stage::Vertex, 1),
++        (1, Stage::Fragment, 4),
++    ] {
++        let mut inputs = LoweringInputs::default();
++        slots.apply(&mut inputs, stage, table);
++        assert!(inputs.srgb_storage.is_empty());
++        assert_eq!(inputs.storage_images.len(), 1);
++        let choice = inputs.storage_images[&SlotRef {
++            stage,
++            class: SlotClass::Texture,
++            index,
++        }];
++        assert_eq!(choice.vk_format, Format::UNDEFINED);
++        assert_eq!(choice.class, StorageImageClass::SwizzleBgra);
++    }
++}
++
+ /// The map filled past its cap: the least recently used goes first, a lookup is a use, and a key
+ /// kept twice keeps the first value and lets the second go.
+ #[test]
+@@ -196,7 +225,7 @@ mod on_device {
+             let key = |descriptor: &ComputePipelineDescriptor| KernelKey {
+                 pipeline: core.translator.compute_pipeline_key(descriptor),
+                 required: descriptor.required_threads_per_threadgroup,
+-                srgb: [0; 2],
++                storage: crate::kernel_map::StorageSlots::NONE,
+                 words: 0,
+                 arrays: 0,
+                 chroma: crate::kernel_map::Chroma::default(),
 diff --git a/crates/metal2vulkan-runtime/src/tests/layered.rs b/crates/metal2vulkan-runtime/src/tests/layered.rs
 index 2e8f4b06c2a717b58c5c463f6eb7d078fa1808b9..c3262b0237bade0d152636aa5bcb956185b66fa8 100644
 --- a/crates/metal2vulkan-runtime/src/tests/layered.rs
@@ -1043,6 +1640,191 @@ index d6945d81aca42b5bf05a4bca3d55ba9625e6efe9..463562a6ee7c7cd1eac198593ee87201
  #[test]
  fn a_zero_fill_fills_whole_words_and_copies_the_bytes_outside_them() {
      let fill = |fill: Option<(u64, u64)>, copies: &[(u64, u64)]| Plan {
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 535f1eed0ad0d026ef1a68341b5dcdcccb1d3fc4..32a7d0df0fbb4a99b6325811795ad5774cdb7bd9 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -2702,10 +2702,7 @@ struct Plan {
+     read: bool,
+     /// Whether the texture has a storage view.
+     storage: bool,
+-    /// The format of an 8-bit sRGB texture's storage view: its UNORM twin's
+-    /// (`metal::format::srgb_raw_twin`), which the image lists and is extended for, as no sRGB
+-    /// format is stored through its own view ([`stores`]). Its writes encode in the shader
+-    /// (`LoweringInputs::srgb_storage`).
++    /// An alternate UNORM storage view whose texels the shader converts.
+     twin: Option<vk::Format>,
+     /// Whether a storage view of the plan's format reads without a format: the format's
+     /// `VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT`, the format query a translator's
+@@ -3717,7 +3714,23 @@ fn planned(
+         return Err(gap(TextureFormatCause::SecondPlane));
+     }
+     let profile = core.translator.profile();
+-    let (mut view_formats, stored) = view_formats(profile, pf, usage, &plan);
++    let (mut view_formats, mut stored) = view_formats(profile, pf, usage, &plan);
++    let alternate = storage_twin(profile, pf, usage);
++    if !plan.storage
++        && usage.contains(TextureUsage::SHADER_WRITE)
++        && !multisampled(d.texture_type)
++        && pf == PixelFormat::BGRA8Unorm
++    {
++        if let Some(format) = alternate {
++            if view_formats.is_empty() {
++                view_formats.push(plan.format);
++            }
++            if !view_formats.contains(&format) {
++                view_formats.push(format);
++            }
++            stored = true;
++        }
++    }
+     // A texture that renders through its word is an image of the word's format that lists its
+     // own (`Plan::attachment_word`).
+     if let Some(word) = plan.attachment_word {
+@@ -3737,7 +3750,7 @@ fn planned(
+         && !multisampled(d.texture_type);
+     if plan.extended {
+         plan.usage |= vk::ImageUsageFlags::STORAGE;
+-        plan.twin = srgb_twin(profile, pf, usage).filter(|twin| plan.view_formats.contains(twin));
++        plan.twin = alternate.filter(|twin| plan.view_formats.contains(twin));
+     }
+     // A square 2D array of six slices or more is made cube-compatible where the device's image
+     // format query takes the flag (`Plan::cube`).
+@@ -3950,7 +3963,7 @@ fn view_formats(
+ /// Whether the device stores a texture held as `mapping` through a storage image declared without
+ /// a format: the format held directly, with the storage image and its writes without a format,
+ /// and no sRGB format on any device, whatever its features: an 8-bit sRGB texture is stored
+-/// through its UNORM twin's view ([`srgb_twin`]), one form on every device.
++/// through its UNORM twin's view ([`storage_twin`]), one form on every device.
+ fn stores(profile: &metal2vulkan::device::DeviceProfile, mapping: &formats::FormatMapping) -> bool {
+     let srgb = (mapping.format.block())
+         .is_some_and(|block| block.color == Some(metal2vulkan::vk::NumericFormat::Srgb));
+@@ -3960,20 +3973,71 @@ fn stores(profile: &metal2vulkan::device::DeviceProfile, mapping: &formats::Form
+         && profile.supports_format(mapping.format, FormatUsage::StorageImageWriteWithoutFormat)
+ }
+ 
+-/// The format of the storage view of a texture of `pf` and `usage` made for shader writes where
+-/// `pf` is an 8-bit sRGB format: its UNORM twin's (`metal::format::srgb_raw_twin`) where the
+-/// device stores the twin ([`stores`]). A function writes it through the twin's codes, encoded in
+-/// the shader (`LoweringInputs::srgb_storage`).
+-fn srgb_twin(
++/// The format of the storage view where an sRGB texture stores through its UNORM twin or
++/// a BGRA8 texture uses an RGBA8 view with red and blue exchanged by its shader.
++fn storage_twin(
+     profile: &metal2vulkan::device::DeviceProfile,
+     pf: PixelFormat,
+     usage: TextureUsage,
+ ) -> Option<vk::Format> {
++    if pf == PixelFormat::BGRA8Unorm
++        && !profile.supports_format(
++            metal2vulkan::vk::Format::B8G8R8A8_UNORM,
++            FormatUsage::StorageImage,
++        )
++    {
++        let rgba = metal2vulkan::vk::Format::R8G8B8A8_UNORM;
++        return (profile.supports_format(rgba, FormatUsage::StorageImage)
++            && profile.supports_format(rgba, FormatUsage::StorageImageWriteWithoutFormat))
++        .then(|| rgba.into());
++    }
+     let twin = formats::srgb_raw_twin(pf)?;
+     let mapping = formats::vk_format(twin, &formats::texture_usages(twin, usage), profile).ok()?;
+     stores(profile, &mapping).then(|| mapping.format.into())
+ }
+ 
++#[test]
++fn bgra_storage_twin_needs_rgba_storage_and_keeps_native_bgra() {
++    use metal2vulkan::device::{ApiVersion, DeviceDescription, FormatProperties, VkFeature};
++    use metal2vulkan::vk::{Format, FormatFeatureFlags as F};
++
++    for (bgra, rgba, twin) in [
++        (
++            F::SAMPLED_IMAGE,
++            F::STORAGE_IMAGE,
++            Some(vk::Format::R8G8B8A8_UNORM),
++        ),
++        (F::SAMPLED_IMAGE | F::STORAGE_IMAGE, F::STORAGE_IMAGE, None),
++        (F::SAMPLED_IMAGE, F::SAMPLED_IMAGE, None),
++    ] {
++        let mut desc = DeviceDescription::new(ApiVersion::V1_3);
++        desc.features.extend([
++            VkFeature::BufferDeviceAddress,
++            VkFeature::ShaderStorageImageWriteWithoutFormat,
++        ]);
++        desc.limits.max_push_constants_size = 128;
++        for (format, flags) in [
++            (Format::B8G8R8A8_UNORM, bgra),
++            (Format::R8G8B8A8_UNORM, rgba),
++        ] {
++            desc.formats.formats.insert(
++                format,
++                FormatProperties::from_legacy(F::empty(), flags, F::empty()),
++            );
++        }
++        let device = metal2vulkan::device::Device::from_queries(desc).unwrap();
++        assert_eq!(
++            storage_twin(
++                device.profile(),
++                PixelFormat::BGRA8Unorm,
++                TextureUsage::SHADER_WRITE
++            )
++            .map(vk::Format::as_raw),
++            twin.map(vk::Format::as_raw)
++        );
++    }
++}
++
+ /// Whether textures of `texture_type` are multisampled, which Metal's shaders only read (the
+ /// Metal Shading Language: "Multisampled textures only support the read attribute"). Such a
+ /// texture has no storage view, so its image takes no storage usage, whose sample counts are the
+@@ -6070,11 +6134,11 @@ impl Texture {
+         // and takes the storage usage (`Plan`'s `twin`).
+         let profile = inner.core.translator.profile();
+         let written = usage.contains(TextureUsage::SHADER_WRITE) && !multisampled(d.texture_type);
+-        let twin = (written
+-            .then(|| srgb_twin(profile, d.pixel_format, usage))
+-            .flatten())
+-        .filter(|twin| image.view_formats.contains(twin))
+-        .filter(|_| image.usage.contains(vk::ImageUsageFlags::STORAGE));
++        let twin = written
++            .then(|| storage_twin(profile, d.pixel_format, usage))
++            .flatten()
++            .filter(|twin| image.view_formats.contains(twin))
++            .filter(|_| image.usage.contains(vk::ImageUsageFlags::STORAGE));
+         if !usable.contains(vk::ImageUsageFlags::SAMPLED) {
+             plan.sampled = None;
+         }
+@@ -7621,7 +7685,7 @@ pub(crate) trait TextureObject {
+         let d = &self.object().descriptor;
+         let written =
+             usage_taken(d).contains(TextureUsage::SHADER_WRITE) && !multisampled(d.texture_type);
+-        let stored = self.object().stores() && !self.encodes();
++        let stored = self.object().stores() && self.object().twin.is_none();
+         (written && !stored).then_some(d.pixel_format)
+     }
+ 
+@@ -7629,7 +7693,21 @@ pub(crate) trait TextureObject {
+     /// `twin`), which a kernel's write at a slot encodes under the kernel's sRGB variant
+     /// (`LoweringInputs::srgb_storage`).
+     fn encodes(&self) -> bool {
+-        self.object().twin.is_some()
++        self.object().twin.is_some() && !self.swizzles_bgra()
++    }
++
++    fn swizzles_bgra(&self) -> bool {
++        self.object().descriptor.pixel_format == PixelFormat::BGRA8Unorm
++            && self.object().twin == Some(vk::Format::R8G8B8A8_UNORM)
++    }
++
++    fn bgra_storage(&self, read: bool) -> bool {
++        self.swizzles_bgra()
++            && (!read
++                || self.object().core.translator.profile().supports_format(
++                    metal2vulkan::vk::Format::R8G8B8A8_UNORM,
++                    FormatUsage::StorageImageReadWithoutFormat,
++                ))
+     }
+ 
+     /// Whether it is a view with a storage element through the storage usage its image took for
 diff --git a/crates/metal2vulkan-runtime/src/times.rs b/crates/metal2vulkan-runtime/src/times.rs
 index b2841d6d4ac3aaa08d4a1d5b0697ab89fc1b9d88..24a1e2b9e9bca96fdeafc530a8693a322bf6e130 100644
 --- a/crates/metal2vulkan-runtime/src/times.rs
@@ -4577,6 +5359,30 @@ index 31af21b72ba5c696741a0d1a9ca067898f6e1c14..46cbb2549778e5a8ed69aaaab834798b
      let u32_ = fb.uint_ty(32)?;
      let word = fb.device_place(address, u32_)?;
      let one = fb.u32_const(1)?;
+diff --git a/crates/metal2vulkan/src/lower/texture/slot.rs b/crates/metal2vulkan/src/lower/texture/slot.rs
+index 0f80763734f51b5917af7f1fd6be0720ef3c6ba7..4accf80be9f8c1c9823b7d97abae3d5fc1ffdef1 100644
+--- a/crates/metal2vulkan/src/lower/texture/slot.rs
++++ b/crates/metal2vulkan/src/lower/texture/slot.rs
+@@ -1276,13 +1276,16 @@ impl SlotPlan {
+ /// an element of the array without a format: the runtime holds such a texture's UNORM twin there.
+ pub(crate) fn identity_class(decl: &ImageDecl) -> Option<ImageHandleClass> {
+     let storage = decl.usage == ImageUsage::Storage;
+-    let srgb = storage
+-        && decl.class == StorageImageClass::SrgbEncode
++    let converted = storage
++        && matches!(
++            decl.class,
++            StorageImageClass::SrgbEncode | StorageImageClass::SwizzleBgra
++        )
+         && decl.format == crate::spv::ImageFormat::Unknown;
+     let plain = !(decl.cube_as_array && !storage)
+         && decl.extended.is_none()
+         && !decl.x_channel
+-        && (decl.class == StorageImageClass::Identity || srgb);
++        && (decl.class == StorageImageClass::Identity || converted);
+     let dim = match decl.dim {
+         Dim::D1 => SymDim::D1,
+         Dim::D2 => SymDim::D2,
 diff --git a/crates/metal2vulkan/src/memory/roots.rs b/crates/metal2vulkan/src/memory/roots.rs
 index bdcb3b2b5891ecf42601a317b1724cd3805b67a3..e2f96074da99f6dc39884d61c6e32d31c79cf131 100644
 --- a/crates/metal2vulkan/src/memory/roots.rs
@@ -5560,6 +6366,58 @@ index 8093eea0672effd2beface0516fd1014a3ac4b3a..91828d505b4789fd3d3b8a700465f6b9
              let a = compile(&bc, name, &p).unwrap_or_else(|e| panic!("{name} {stem}: {e}"));
              assert!(
                  !a.strategies.entries.contains_key("arith.index_extension"),
+diff --git a/crates/metal2vulkan/src/tests/engine_identity.rs b/crates/metal2vulkan/src/tests/engine_identity.rs
+index b2bec9ae98b48c29da589a61d4bd8caf6bbf41f4..d74fa588274b25cc4e2f0f0bd0b5b8b20d1aafb1 100644
+--- a/crates/metal2vulkan/src/tests/engine_identity.rs
++++ b/crates/metal2vulkan/src/tests/engine_identity.rs
+@@ -4679,3 +4679,47 @@ fn a_storage_choice_the_identity_arrays_hold_no_element_of_is_refused_naming_the
+         "compiled {compiled}, swizzled {swizzled}, declared {declared}: a case of each"
+     );
+ }
++
++#[test]
++fn a_formatless_bgra_storage_alias_swizzles_the_write_in_the_identity_arrays() {
++    use crate::pipeline::{SampledType, StorageImageChoice, StorageImageClass};
++
++    let Some(bc) = assemble("storage_texture_write") else {
++        return;
++    };
++    let profiles = crate::spirv::testing::committed_profiles().unwrap_or_else(|e| panic!("{e}"));
++    let (_, p) = profiles
++        .iter()
++        .find(|(name, _)| name == "runtime-floor")
++        .unwrap();
++    let mut inputs = LowerInputs::new();
++    let mut choice = StorageImageChoice::new(vk::Format::UNDEFINED, StorageImageClass::SwizzleBgra);
++    choice.numeric = Some(SampledType::Float);
++    inputs.storage_images.insert(
++        SlotRef {
++            stage: Stage::Kernel,
++            class: SlotClass::Texture,
++            index: 0,
++        },
++        choice,
++    );
++    let module = compile_with(&bc, "storage_texture_write", p, &inputs).unwrap();
++    let plain = compile_with(&bc, "storage_texture_write", p, &LowerInputs::new()).unwrap();
++    let (_, swizzled) = link_and_validate(&module, p).unwrap();
++    let (_, native) = link_and_validate(&plain, p).unwrap();
++    let swizzled = spirv_dis(&swizzled);
++    let native = spirv_dis(&native);
++    assert!(swizzled.contains("OpImageWrite"), "{swizzled}");
++    assert!(
++        swizzled
++            .lines()
++            .any(|line| line.contains("OpVectorShuffle") && line.ends_with(" 2 1 0 3")),
++        "{swizzled}"
++    );
++    assert!(
++        !native
++            .lines()
++            .any(|line| line.contains("OpVectorShuffle") && line.ends_with(" 2 1 0 3")),
++        "{native}"
++    );
++}
 diff --git a/crates/metal2vulkan/src/tests/engine_identity_contain.rs b/crates/metal2vulkan/src/tests/engine_identity_contain.rs
 index f6de3c3d800b96dec392d7f84c4d810be6a5cc3d..89e3e06a66bad4b68522fb4406bda154520f3c94 100644
 --- a/crates/metal2vulkan/src/tests/engine_identity_contain.rs

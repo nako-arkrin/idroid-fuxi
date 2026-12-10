@@ -2497,8 +2497,8 @@ class Host {
   int32_t present(uint32_t surface, uint64_t* copied) {
     *copied = 0;
     if (!display_out_) return kIOReturnUnsupported;
-    if (surface == 0 || !display_out_->showing()) {
-      present_none(surface == 0 ? nullptr : "the app shows nothing");
+    if (surface == 0 || !display_out_->connected()) {
+      present_none(surface == 0 ? nullptr : "the app relay is disconnected");
       return surface == 0 ? kIOReturnSuccess : kIOReturnUnsupported;
     }
     uint64_t before;

@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -50,7 +51,7 @@ final class Gpu {
         new File(dir, "tmp").mkdirs();
         try {
             installBundle(c, new File(home, "root/System/Library/Extensions/reims-graphics.bundle"));
-            log.delete();
+            prepareLog(c, log);
             // The frames go to this app's window through the relay the package carries for a
             // host of another user (the development boot's): for this one it only connects.
             // For debugging, a file gpu-host.args beside the root, one argument a line: the
@@ -63,7 +64,7 @@ final class Gpu {
             ProcessBuilder b = new ProcessBuilder(cmd)
                     .directory(dir)
                     .redirectErrorStream(true)
-                    .redirectOutput(log);
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
             // The library keeps its caches (compiled pipelines) under HOME.
             b.environment().put("HOME", dir.getPath());
             b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
@@ -96,13 +97,13 @@ final class Gpu {
         if (!host.exists()) return Probe.NO_HOST;
         File dir = new File(Kernel.home(c), "gpu"), log = new File(Kernel.home(c), GpuLogShare.PROBE_LOG);
         new File(dir, "tmp").mkdirs();
-        log.delete();
         Process p = null;
         try {
+            prepareLog(c, log);
             ProcessBuilder b = new ProcessBuilder(host.getPath(), "-v", SOCKET + "-probe")
                     .directory(dir)
                     .redirectErrorStream(true)
-                    .redirectOutput(log);
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
             b.environment().put("HOME", dir.getPath());
             b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
             p = b.start();
@@ -117,6 +118,15 @@ final class Gpu {
             return Probe.REFUSED;
         } finally {
             if (p != null) p.destroy();
+        }
+    }
+
+    private static void prepareLog(Context c, File log) throws IOException {
+        try (InputStream id = c.getAssets().open("build-id");
+             OutputStream out = new FileOutputStream(log)) {
+            out.write("iDroid build: ".getBytes(StandardCharsets.UTF_8));
+            byte[] buf = new byte[64];
+            for (int n; (n = id.read(buf)) != -1;) out.write(buf, 0, n);
         }
     }
 
