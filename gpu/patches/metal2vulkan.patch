@@ -1580,10 +1580,16 @@ index a631335a63871e3b88652b37cdf265e3cf25a49f..2835733a0c91d1e5443bf9d4410cd032
              let then: ArmFn<'_, EmitCx<'c>> = Box::new(move |fb, cx| {
                  span_copy(cx, fb, e, step, n, tail, false)?;
 diff --git a/crates/metal2vulkan/src/lower/access/dynamic.rs b/crates/metal2vulkan/src/lower/access/dynamic.rs
-index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705e40ed20e 100644
+index 2b39c2e99972695c87cd8f94dac14e6768db3886..56c2cd717cf48b4179705ff01b61ffc6aaaed926 100644
 --- a/crates/metal2vulkan/src/lower/access/dynamic.rs
 +++ b/crates/metal2vulkan/src/lower/access/dynamic.rs
-@@ -91,7 +91,7 @@ use crate::spirv::ids::{DemoteTy, TypeId, Value as SValue};
+@@ -86,12 +86,12 @@ use crate::memory::roots::k64;
+ use crate::pipeline::sym::{PushField, SlotClass, SlotRef, Stage};
+ use crate::spirv::builder::constructs::{ArmEnd, ArmFn};
+ use crate::spirv::builder::FunctionBuilder;
+-use crate::spirv::error::BResult;
++use crate::spirv::error::{BResult, BuildError, OperandRule};
+ use crate::spirv::ids::{DemoteTy, TypeId, Value as SValue};
  use crate::spirv::ir::{BinOp, ConvOp, Type as SType};
  
  use super::local::{self, Home, LocalAccess};
@@ -1695,13 +1701,27 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
              let value = stored_value(cx, *val)?;
              DynStrategy::Store(WideAccess {
                  ptr: plan_deref(cx, *ptr)?,
-@@ -970,6 +963,31 @@ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
+@@ -969,10 +962,48 @@ fn u64_ty(fb: &mut FunctionBuilder<'_>) -> BResult<TypeId> {
+ }
  
  /// The index operand `x` (held in `form`) as its 64-bit value.
- fn index_u64(fb: &mut FunctionBuilder<'_>, x: SValue, form: IndexForm) -> BResult<SValue> {
+-fn index_u64(fb: &mut FunctionBuilder<'_>, x: SValue, form: IndexForm) -> BResult<SValue> {
++fn index_width_mismatch() -> BuildError {
++    BuildError::Operand {
++        op: crate::spv::Op::IAdd,
++        rule: OperandRule::Mismatch(1),
++    }
++}
++
++pub(super) fn index_u64(
++    fb: &mut FunctionBuilder<'_>,
++    x: SValue,
++    form: IndexForm,
++) -> BResult<SValue> {
 +    if fb.module().pair_addresses {
 +        let (lo, signed) = match form {
-+            IndexForm::Wide => return Ok(x),
++            IndexForm::AddressPair => return Ok(x),
++            IndexForm::Wide => return Err(index_width_mismatch()),
 +            IndexForm::WordZero => (x, false),
 +            IndexForm::Word => (x, true),
 +            IndexForm::Narrow { bits } => {
@@ -1727,27 +1747,54 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
      let u64_ = u64_ty(fb)?;
      match form {
          IndexForm::Wide => Ok(x),
-@@ -1003,7 +1021,7 @@ fn wide_of(parts: [SValue; 4]) -> SValue {
- /// The fields of wide pointer value `p`, the address it holds: `[0, p, 0, 0]`, the constant zeros
- /// folding where they are used ([`add64`]).
- fn fields(fb: &mut FunctionBuilder<'_>, p: SValue) -> BResult<[SValue; 4]> {
++        IndexForm::AddressPair => Err(index_width_mismatch()),
+         IndexForm::WordZero => fb.convert(ConvOp::UConvert, x, u64_),
+         IndexForm::Word => fb.convert(ConvOp::SConvert, x, u64_),
+         IndexForm::Narrow { bits } => {
+@@ -996,29 +1027,6 @@ fn index_u64(fb: &mut FunctionBuilder<'_>, x: SValue, form: IndexForm) -> BResul
+ 
+ /// The wide pointer of fields `parts` (`[root, at, host, size]`): a pointer has no root entry
+ /// (every field but `at` is 0), so it is the address `at` alone.
+-fn wide_of(parts: [SValue; 4]) -> SValue {
+-    parts[1]
+-}
+-
+-/// The fields of wide pointer value `p`, the address it holds: `[0, p, 0, 0]`, the constant zeros
+-/// folding where they are used ([`add64`]).
+-fn fields(fb: &mut FunctionBuilder<'_>, p: SValue) -> BResult<[SValue; 4]> {
 -    let zero = k64(fb, 0)?;
-+    let zero = psb::address_const(fb, 0)?;
-     Ok([zero, p, zero, zero])
- }
- 
-@@ -1016,7 +1034,7 @@ fn add64(fb: &mut FunctionBuilder<'_>, a: SValue, b: SValue) -> BResult<SValue>
-     if fb.const_scalar(b)? == Some(0) {
-         return Ok(a);
-     }
+-    Ok([zero, p, zero, zero])
+-}
+-
+-/// `a + b` in `u64`: the other operand where one is the constant 0 (the `host` of an identity
+-/// wide pointer, [`fields`]).
+-fn add64(fb: &mut FunctionBuilder<'_>, a: SValue, b: SValue) -> BResult<SValue> {
+-    if fb.const_scalar(a)? == Some(0) {
+-        return Ok(b);
+-    }
+-    if fb.const_scalar(b)? == Some(0) {
+-        return Ok(a);
+-    }
 -    fb.binary(BinOp::IAdd, a, b)
-+    psb::address_add(fb, a, b)
- }
- 
+-}
+-
  /// The access `a` through its wide pointer: the loaded value, or the stored value's store.
-@@ -1070,7 +1088,10 @@ fn base_with(
+ pub(super) fn wide_access(
+     cx: &mut EmitCx<'_>,
+@@ -1036,8 +1044,6 @@ pub(super) fn wide_access(
+ /// units).
+ #[derive(Clone, Copy, Debug)]
+ pub struct WideBase {
+-    /// The entry's `host` (a `u64`).
+-    host: SValue,
+     /// The pointer's `at` (a `u64`).
+     at: SValue,
+     /// The entry's `size` and the sink's address, under containment.
+@@ -1068,14 +1074,15 @@ fn base_with(
+     p: SValue,
+     ops: (Option<Coherence>, bool),
  ) -> BResult<WideBase> {
-     let [_, at, host, _] = fields(fb, p)?;
+-    let [_, at, host, _] = fields(fb, p)?;
      let zero = match cx.plan.families.access.dynamic.derefs {
 -        true => Some(cx.push_field(fb, PushField::ZeroAddress)?),
 +        true => {
@@ -1757,7 +1804,22 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
          false => None,
      };
      Ok(WideBase {
-@@ -1100,7 +1121,7 @@ pub(super) fn wide_at(
+-        host,
+-        at,
++        at: p,
+         bounds: None,
+         zero,
+         units: cx.plan.families.access.psb_units,
+@@ -1089,7 +1096,7 @@ fn base_with(
+ }
+ 
+ /// Load (or store `stored`) `leaf` at `d` bytes (a `u64`; `None` for 0) past `b`: the words at
+-/// `host + (a & ~3)` for `a = at + d`, contained: the normative check in `u64`, the access at
++/// `a & ~3` for `a = at + d`, contained: the normative check in `u64`, the access at
+ /// `select(inb, address, sink)`, and a load's value `select(inb, v, 0)`; an out-of-bounds store
+ /// lands in the write-only sink.
+ pub(super) fn wide_at(
+@@ -1100,11 +1107,10 @@ pub(super) fn wide_at(
      stored: Option<SValue>,
  ) -> BResult<Option<SValue>> {
      let at = match d {
@@ -1765,8 +1827,13 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
 +        Some(d) => psb::address_add(fb, b.at, d)?,
          None => b.at,
      };
-     let (aligned, low) = super::psb::split_word(fb, at)?;
-@@ -1119,8 +1140,8 @@ pub(super) fn wide_at(
+-    let (aligned, low) = super::psb::split_word(fb, at)?;
+-    let base = add64(fb, b.host, aligned)?;
++    let (base, low) = super::psb::split_word(fb, at)?;
+     let (base, low, inb) = match b.bounds {
+         Some((size, sink)) => {
+             let inb = contain::in_bounds(fb, at, size, u64::from(leaf.bytes))?;
+@@ -1119,8 +1125,8 @@ pub(super) fn wide_at(
      // Under the null floor a load reads each unit at the zero range, and a store runs nothing.
      let live = match b.zero {
          Some(zero) => {
@@ -1777,12 +1844,29 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
              if stored.is_none() {
                  mem = mem.outside(live, zero);
              }
-@@ -1181,10 +1202,21 @@ pub(super) fn atomic_address(
-     let p = cx.operand(fb, ptr)?;
-     let [_, at, host, _] = fields(fb, p)?;
+@@ -1168,8 +1174,8 @@ pub(super) struct AtomicAddress {
+     pub(super) inb: Option<SValue>,
+ }
+ 
+-/// Where an atomic of `n` bytes (1, 2, 4, or 8) through wide pointer `ptr` operates: `host +
+-/// (at & ~(w - 1))` of the pointer's fields for the word size `w =
++/// Where an atomic of `n` bytes (1, 2, 4, or 8) through wide pointer `ptr` operates:
++/// `at & ~(w - 1)` for the word size `w =
+ /// max(n, 4)`, naturally aligned as Metal atomic objects are, with the null floor's condition
+ /// where the function dereferences a wide pointer ([`DynamicPlan::derefs`]).
+ pub(super) fn atomic_address(
+@@ -1178,13 +1184,22 @@ pub(super) fn atomic_address(
+     ptr: ValueId,
+     n: u32,
+ ) -> BResult<AtomicAddress> {
+-    let p = cx.operand(fb, ptr)?;
+-    let [_, at, host, _] = fields(fb, p)?;
++    let at = cx.operand(fb, ptr)?;
      let word = u64::from(n.max(4));
 -    let mask = k64(fb, !(word - 1))?;
 -    let aligned = fb.binary(BinOp::BitwiseAnd, at, mask)?;
+-    let addr = add64(fb, host, aligned)?;
+-    let byte = if n < 4 {
 +    let aligned = if psb::is_pair(fb, at)? {
 +        let Pair { lo, hi } = psb::split(fb, at)?;
 +        let mask = k32(fb, !(word as u32 - 1))?;
@@ -1792,8 +1876,6 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
 +        let mask = k64(fb, !(word - 1))?;
 +        fb.binary(BinOp::BitwiseAnd, at, mask)?
 +    };
-     let addr = add64(fb, host, aligned)?;
--    let byte = if n < 4 {
 +    let byte = if n < 4 && psb::is_pair(fb, at)? {
 +        let low = psb::low_word(fb, at)?;
 +        let three = k32(fb, 3)?;
@@ -1802,7 +1884,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
          let three = k64(fb, 3)?;
          let low = fb.binary(BinOp::BitwiseAnd, at, three)?;
          let u32_ = fb.module().ty(SType::Int {
-@@ -1198,8 +1230,8 @@ pub(super) fn atomic_address(
+@@ -1198,18 +1213,35 @@ pub(super) fn atomic_address(
      // Under the null floor an atomic runs nothing.
      let inb = match cx.plan.families.access.dynamic.derefs {
          true => {
@@ -1813,7 +1895,15 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
          }
          false => None,
      };
-@@ -1210,6 +1242,19 @@ pub(super) fn atomic_address(
+-    Ok(AtomicAddress { addr, byte, inb })
++    Ok(AtomicAddress {
++        addr: aligned,
++        byte,
++        inb,
++    })
+ }
+ 
+ /// The `u64` `a` truncated to `i<bits>`, held as its value family holds it: an `i1` as a `bool`
  /// (its low bit), a wider integer zero-extended in its container (a `u32` up to 32 bits, else a
  /// `u64`).
  fn truncated(fb: &mut FunctionBuilder<'_>, a: SValue, bits: u8) -> BResult<SValue> {
@@ -1833,16 +1923,18 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
      match bits {
          1 => {
              let one = k64(fb, 1)?;
-@@ -1242,7 +1287,7 @@ fn wide_side(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> B
+@@ -1241,17 +1273,14 @@ fn truncated(fb: &mut FunctionBuilder<'_>, a: SValue, bits: u8) -> BResult<SValu
+ fn wide_side(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> BResult<SValue> {
      match side {
          Side::Ptr(p) => cx.operand(fb, p),
-         Side::Null => {
+-        Side::Null => {
 -            let zero = k64(fb, 0)?;
-+            let zero = psb::address_const(fb, 0)?;
-             Ok(wide_of([zero; 4]))
-         }
+-            Ok(wide_of([zero; 4]))
+-        }
++        Side::Null => psb::address_const(fb, 0),
      }
-@@ -1251,7 +1296,7 @@ fn wide_side(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> B
+ }
+ 
  /// The Metal address of wide pointer `side`, the address it holds (0 for the null constant).
  fn metal_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, side: Side) -> BResult<SValue> {
      let p = match side {
@@ -1851,7 +1943,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
          Side::Ptr(p) => cx.operand(fb, p)?,
      };
      // A wide pointer is the address it holds.
-@@ -1271,7 +1316,7 @@ pub(super) fn static_guest_address(
+@@ -1271,7 +1300,7 @@ pub(super) fn static_guest_address(
  ) -> BResult<SValue> {
      let root = fb.composite_extract(fat, &[0])?;
      let m = fb.composite_extract(fat, &[1])?;
@@ -1860,7 +1952,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
      for t in targets {
          let Some(choice) = cx.plan.slots.get(t.slot).copied().flatten() else {
              return Err(cx.fail("a guest address names an unplanned slot"));
-@@ -1280,9 +1325,9 @@ pub(super) fn static_guest_address(
+@@ -1280,9 +1309,9 @@ pub(super) fn static_guest_address(
              crate::pipeline::interface::Window::Bounded { start, .. } => start,
              crate::pipeline::interface::Window::Whole => 0,
          };
@@ -1872,9 +1964,13 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
          let r = k32(fb, t.root)?;
          let here = fb.binary(BinOp::IEqual, root, r)?;
          acc = fb.select(here, guest, acc)?;
-@@ -1317,17 +1362,16 @@ pub fn emit(
-             let p = cx.operand(fb, *base)?;
-             let [root, mut off, host, size] = fields(fb, p)?;
+@@ -1314,22 +1343,20 @@ pub fn emit(
+ ) -> BResult<()> {
+     let r = match s {
+         DynStrategy::Gep { base, konst, terms } => {
+-            let p = cx.operand(fb, *base)?;
+-            let [root, mut off, host, size] = fields(fb, p)?;
++            let mut off = cx.operand(fb, *base)?;
              if *konst != 0 {
 -                let c = k64(fb, *konst)?;
 -                off = fb.binary(BinOp::IAdd, off, c)?;
@@ -1892,9 +1988,12 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
 -                off = fb.binary(BinOp::IAdd, off, x)?;
 +                off = psb::address_add(fb, off, x)?;
              }
-             wide_of([root, off, host, size])
+-            wide_of([root, off, host, size])
++            off
          }
-@@ -1407,7 +1451,7 @@ pub fn emit(
+         DynStrategy::Copy { of } => cx.operand(fb, *of)?,
+         DynStrategy::Select { c, t, f } => {
+@@ -1407,7 +1434,7 @@ pub fn emit(
                  IntPredicate::Slt => BinOp::SLessThan,
                  IntPredicate::Sle => BinOp::SLessThanEqual,
              };
@@ -1904,7 +2003,7 @@ index 2b39c2e99972695c87cd8f94dac14e6768db3886..99a6c5bb5394fcc1d398368d49dd9705
      };
      cx.define(vid, r);
 diff --git a/crates/metal2vulkan/src/lower/access/emit.rs b/crates/metal2vulkan/src/lower/access/emit.rs
-index d0a94274b11baecc5ce295a4a375cd924f402b5d..b574544dc4ebee490639d0961e0bb2f097c43ed5 100644
+index d0a94274b11baecc5ce295a4a375cd924f402b5d..008638f69aa775a79e83266afe6b0712c4bccb5a 100644
 --- a/crates/metal2vulkan/src/lower/access/emit.rs
 +++ b/crates/metal2vulkan/src/lower/access/emit.rs
 @@ -388,7 +388,7 @@ fn prepare_access(
@@ -1916,6 +2015,14 @@ index d0a94274b11baecc5ce295a4a375cd924f402b5d..b574544dc4ebee490639d0961e0bb2f0
                  psb::prepare_at(fb, address, m)?
              }
          };
+@@ -665,6 +665,7 @@ pub(super) fn index_u32(
+         }
+         // A `u64`.
+         IndexForm::Wide => crate::lower::arith::ops::low_word(fb, x),
++        IndexForm::AddressPair => fb.composite_extract(x, &[0]),
+     }
+ }
+ 
 diff --git a/crates/metal2vulkan/src/lower/access/function_table.rs b/crates/metal2vulkan/src/lower/access/function_table.rs
 index 7b6ebeefd0d92c4d6f73173b5afcfdb0f963d14d..229a2347ba6e624e7f503cd7eee17c16ea05bf53 100644
 --- a/crates/metal2vulkan/src/lower/access/function_table.rs
@@ -2192,7 +2299,7 @@ index 4aec96e1f1d98da2170a992ee6bf846cc547eadc..e20f679d1826837a42bfc0e69d91abdc
              fb.store(
                  place,
 diff --git a/crates/metal2vulkan/src/lower/access/index.rs b/crates/metal2vulkan/src/lower/access/index.rs
-index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e2237a7ae7c 100644
+index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..b07118d043758d1b7e7db2b41f66890e6ad51928 100644
 --- a/crates/metal2vulkan/src/lower/access/index.rs
 +++ b/crates/metal2vulkan/src/lower/access/index.rs
 @@ -22,9 +22,10 @@
@@ -2209,7 +2316,23 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
  //!
  //! **Across blocks**. An index extension has no value of its own: a use of it reads its operand,
  //! where the use stands. `select` computes the block-crossing values and `lower::emit` each block's
-@@ -92,16 +93,20 @@ fn word_op(module: &Module, op: AirBin, b: Value) -> bool {
+@@ -62,6 +63,7 @@ pub struct IndexValues {
+     pub extensions: BTreeSet<InstId>,
+     /// Index words: held as their low word, a `u32`.
+     pub words: BTreeSet<InstId>,
++    pub address_adds: BTreeSet<InstId>,
+ }
+ 
+ /// What an index-value candidate is.
+@@ -69,6 +71,7 @@ pub struct IndexValues {
+ enum Node {
+     Extension,
+     Word,
++    AddressAdd,
+ }
+ 
+ /// One use of a candidate.
+@@ -92,16 +95,27 @@ fn word_op(module: &Module, op: AirBin, b: Value) -> bool {
      }
  }
  
@@ -2230,10 +2353,17 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
 +    const_int(module, v).map(|n| n as u32)
 +}
 +
++fn add_parts(module: &Module, a: Value, b: Value) -> Option<(Value, u64)> {
++    if let Some(k) = const_int(module, b) {
++        return Some((a, k));
++    }
++    const_int(module, a).map(|k| (b, k))
++}
++
  /// The index extensions and index words of `body` (the module docs' rules), whose GEPs' bases
  /// have the representations of `memory`. The candidates are found in one pass over the body and
  /// their uses in a second; a worklist then removes every candidate with a disqualifying use or
-@@ -112,22 +117,35 @@ fn const_word(module: &Module, v: Value) -> Option<u32> {
+@@ -112,22 +126,35 @@ fn const_word(module: &Module, v: Value) -> Option<u32> {
  /// instruction operands (every worklist item is a candidate at the start or a use or operand of one
  /// removed candidate). Its tables are charged before they are built, from the first pass's counts,
  /// and released on return; the two result sets are the plan's.
@@ -2276,7 +2406,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
      m.release(charged);
      result
  }
-@@ -139,6 +157,7 @@ fn candidates(
+@@ -139,6 +166,7 @@ fn candidates(
      module: &Module,
      func: FuncId,
      body: &Body,
@@ -2284,7 +2414,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
      node: &mut BTreeMap<InstId, Node>,
      charged: &mut usize,
      m: &mut Meter,
-@@ -151,6 +170,27 @@ fn candidates(
+@@ -151,6 +179,27 @@ fn candidates(
          }
      };
      let entry = tree_bytes(1, std::mem::size_of::<(InstId, Node)>());
@@ -2312,7 +2442,7 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
      let mut operands = 0usize;
      for (id, inst) in body.insts.iter() {
          m.tick(1)?;
-@@ -172,7 +212,12 @@ fn candidates(
+@@ -172,7 +221,23 @@ fn candidates(
                      Value::Inst(_) => true,
                      Value::Arg(_) => false,
                  };
@@ -2321,12 +2451,68 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
 +                    && *op == AirBin::LShr
 +                    && fits_word(*a)
 +                    && const_int(module, *b).is_some_and(|k| k < 32);
-+                ((word_op(module, *op, *b) || word_shift) && operand(a) && operand(b))
-+                    .then_some(Node::Word)
++                if pair && *op == AirBin::Add && matches!(types.get(inst.ty), Some(Type::Int(64)))
++                    && add_parts(module, *a, *b).is_some_and(|(v, _)| {
++                        matches!(v, Value::Inst(d) if body.insts.get(d).is_some_and(|i| matches!(
++                            i.kind, InstKind::Cast { op: CastOp::ZExt | CastOp::SExt, v }
++                                if !matches!(v, Value::Const(_)) && matches!(int_of(v), Some(1..=32))
++                        )))
++                    })
++                {
++                    Some(Node::AddressAdd)
++                } else {
++                    ((word_op(module, *op, *b) || word_shift) && operand(a) && operand(b))
++                        .then_some(Node::Word)
++                }
              }
              _ => None,
          };
-@@ -305,7 +350,14 @@ fn fixed_point_charged(
+@@ -238,7 +303,9 @@ fn fixed_point_charged(
+                         record(&mut uses, *i, Use::Index { wide });
+                     }
+                 }
+-                InstKind::BinOp { a, b, .. } if node.get(&id) == Some(&Node::Word) => {
++                InstKind::BinOp { a, b, .. }
++                    if matches!(node.get(&id), Some(Node::Word | Node::AddressAdd)) =>
++                {
+                     record(&mut uses, *a, Use::Word(id));
+                     record(&mut uses, *b, Use::Word(id));
+                 }
+@@ -269,12 +336,14 @@ fn fixed_point_charged(
+         let own = uses.get(&n).map(Vec::as_slice).unwrap_or_default();
+         // A word's low word is the index only modulo 2³²: a wide pointer's 64-bit offset needs
+         // the whole value. An extension there is still extended by its form.
++        let has_wide_use = own.iter().any(|u| matches!(u, Use::Index { wide: true }));
++        let held_as_address = kind == Some(Node::AddressAdd) && has_wide_use;
+         let uses_ok = own.iter().all(|u| match u {
+             Use::Other => false,
+-            Use::Word(w) => alive.contains(w),
++            Use::Word(w) => !held_as_address && alive.contains(w),
+             Use::Index { wide } => !(*wide && kind == Some(Node::Word)),
+         });
+-        let ops = if kind == Some(Node::Word) {
++        let ops = if matches!(kind, Some(Node::Word | Node::AddressAdd)) {
+             operands(n)
+         } else {
+             Vec::new()
+@@ -295,6 +364,16 @@ fn fixed_point_charged(
+         match node.get(&id) {
+             Some(Node::Extension) => out.extensions.insert(id),
+             Some(Node::Word) => out.words.insert(id),
++            Some(Node::AddressAdd) => {
++                if uses
++                    .get(&id)
++                    .is_some_and(|us| us.iter().any(|u| matches!(u, Use::Index { wide: true })))
++                {
++                    out.address_adds.insert(id)
++                } else {
++                    out.words.insert(id)
++                }
++            }
+             None => false,
+         };
+     }
+@@ -305,10 +384,18 @@ fn fixed_point_charged(
  /// function before selecting any instruction, so every query below reads the planned sets, and so
  /// does [`read_value`] for the block-crossing values.
  pub fn plan_extensions(cx: &mut SelectCx<'_>, m: &mut Meter) -> Result<(), Error> {
@@ -2342,7 +2528,79 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
      let access = &mut cx.families.access;
      access.index_extensions = values.extensions;
      access.index_words = values.words;
-@@ -410,6 +462,7 @@ pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Erro
++    access.index_address_adds = values.address_adds;
+     Ok(())
+ }
+ 
+@@ -342,10 +429,17 @@ pub fn is_index_word(cx: &SelectCx<'_>, at: InstId) -> bool {
+     cx.families.access.index_words.contains(&at)
+ }
+ 
++pub fn is_address_add(plan: &AccessPlan, at: InstId) -> bool {
++    plan.index_address_adds.contains(&at)
++}
++
+ /// The lowered representation of `v` when it is a planned index word: its low word, a `u32`.
+ /// `select` asks this for the block-crossing values after [`plan_extensions`].
+ pub fn word_repr(plan: &AccessPlan, v: Value) -> Option<DemoteTy> {
+     let Value::Inst(d) = v else { return None };
++    if is_address_add(plan, d) {
++        return Some(DemoteTy::Address);
++    }
+     plan.index_words
+         .contains(&d)
+         .then_some(DemoteTy::Scalar(ScalarTy::Int { bits: 32 }))
+@@ -356,6 +450,9 @@ pub fn word_repr(plan: &AccessPlan, v: Value) -> Option<DemoteTy> {
+ /// index word is read as itself, held as its low word.
+ pub fn narrowed(cx: &mut SelectCx<'_>, v: Value) -> Option<(Value, IndexForm)> {
+     let Value::Inst(d) = v else { return None };
++    if is_address_add(&cx.families.access, d) {
++        return Some((v, IndexForm::AddressPair));
++    }
+     if is_index_word(cx, d) {
+         return Some((v, IndexForm::WordZero));
+     }
+@@ -400,6 +497,39 @@ pub struct IndexWord {
+     pub b: WordOperand,
+ }
+ 
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct AddressAdd {
++    index: ValueId,
++    form: IndexForm,
++    delta: u64,
++}
++
++pub fn select_address_add(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<AddressAdd, Error> {
++    let InstKind::BinOp { a, b, .. } = inst.kind else {
++        return Err(cx.invariant("an address sum that is not binary"));
++    };
++    let (v, delta) = add_parts(&cx.entry.module, a, b)
++        .ok_or_else(|| cx.invariant("an address sum without a constant displacement"))?;
++    let (index, form) =
++        narrowed(cx, v).ok_or_else(|| cx.invariant("an address sum without a narrow index"))?;
++    Ok(AddressAdd {
++        index: super::operand(cx, index)?,
++        form,
++        delta,
++    })
++}
++
++pub fn emit_address_add(
++    cx: &mut EmitCx<'_>,
++    fb: &mut FunctionBuilder<'_>,
++    add: &AddressAdd,
++) -> BResult<SValue> {
++    let index = cx.operand(fb, add.index)?;
++    let base = super::dynamic::index_u64(fb, index, add.form)?;
++    let delta = super::psb::address_const(fb, add.delta)?;
++    super::psb::address_add(fb, base, delta)
++}
++
+ /// The index word strategy of instruction `inst` (a planned index word).
+ pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Error> {
+     let InstKind::BinOp { op, a, b, .. } = &inst.kind else {
+@@ -410,6 +540,7 @@ pub fn select_word(cx: &mut SelectCx<'_>, inst: &Inst) -> Result<IndexWord, Erro
          AirBin::Sub => BinOp::ISub,
          AirBin::Mul => BinOp::IMul,
          AirBin::Shl => BinOp::ShiftLeftLogical,
@@ -2350,11 +2608,51 @@ index 31f2e3a7df21909b3f422b68b4aca0c32d5aacf6..84a73afa6d33d4215b4879b65ae57e22
          AirBin::And => BinOp::BitwiseAnd,
          AirBin::Or => BinOp::BitwiseOr,
          AirBin::Xor => BinOp::BitwiseXor,
+diff --git a/crates/metal2vulkan/src/lower/access/local.rs b/crates/metal2vulkan/src/lower/access/local.rs
+index 0b9130f18a3ca2ee75765c09929a0616a1eb56f6..9d6583362c52dc400e5017177d9e4518b8f7c5b0 100644
+--- a/crates/metal2vulkan/src/lower/access/local.rs
++++ b/crates/metal2vulkan/src/lower/access/local.rs
+@@ -1216,9 +1216,13 @@ pub(crate) fn access(
+     if value.is_some() && arena == Arena::Threadgroup {
+         super::tile_memory::written(cx)?;
+     }
+-    let align = align.map_or(1, |a| a.bytes());
+-    let proven = cx.memory.proven_align(cx.entry, ptr);
+-    let leaf = leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?;
++    let leaf = if value.is_some_and(|v| super::pointer::is_pointer_int(cx, v)) {
++        super::pointer::address_leaf(cx, ty, align)?
++    } else {
++        let align = align.map_or(1, |a| a.bytes());
++        let proven = cx.memory.proven_align(cx.entry, ptr);
++        leaf::leaf_of(cx.entry, cx.profile, &cx.memory.layouts, ty, align, proven)?
++    };
+     let ptr = access_ptr(cx, ptr, arena, u64::from(leaf.bytes))?;
+     if arena == Arena::Threadgroup {
+         if let Some(tg) = cx.families.access.local.tg.as_mut() {
 diff --git a/crates/metal2vulkan/src/lower/access/mod.rs b/crates/metal2vulkan/src/lower/access/mod.rs
-index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..8103ce321f658bec668785df5cd581eb44bf2f1b 100644
+index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..5ad479fc1f76d2703e3d79d9f5be0692d2f65159 100644
 --- a/crates/metal2vulkan/src/lower/access/mod.rs
 +++ b/crates/metal2vulkan/src/lower/access/mod.rs
-@@ -665,10 +665,13 @@ pub fn lowered_pointer(cx: &SelectCx<'_>, v: Value) -> Result<DemoteTy, Error> {
+@@ -258,7 +258,9 @@ pub enum IndexForm {
+     /// `i1`, zero-extended (`zext i1 to i64`): `select(x, 1, 0)`.
+     BoolZero,
+     /// `i2..i31` zero-extended in a `u32`: shifted up and arithmetically back.
+-    Narrow { bits: u8 },
++    Narrow {
++        bits: u8,
++    },
+     /// `i32`, sign-extended (a plain `i32` index, or `sext i32 to i64`).
+     Word,
+     /// `i2..i32` zero-extended (`zext` to `i64`): held zero-extended in a `u32`. The same word as
+@@ -266,6 +268,7 @@ pub enum IndexForm {
+     WordZero,
+     /// `i33..i64` in a `u64`: its low word.
+     Wide,
++    AddressPair,
+ }
+ 
+ /// The dynamic terms of a GEP offset: `(index, byte stride mod 2^32, index form)`.
+@@ -665,10 +668,13 @@ pub fn lowered_pointer(cx: &SelectCx<'_>, v: Value) -> Result<DemoteTy, Error> {
  /// offset or a handle index, `u64` for a device address, `None` for the others.
  pub fn spirv_type(mb: &mut ModuleBuilder, ty: &DemoteTy) -> BResult<Option<TypeId>> {
      match ty {
@@ -2372,16 +2670,17 @@ index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..8103ce321f658bec668785df5cd581eb
          DemoteTy::ArenaOffset | DemoteTy::HandleIndex => Ok(Some(mb.ty(SType::Int {
              width: 32,
              signed: false,
-@@ -733,6 +736,8 @@ pub struct AccessPlan {
+@@ -733,6 +739,9 @@ pub struct AccessPlan {
      pub index_extensions: BTreeSet<InstId>,
      /// The function's index words ([`index`]): planned with the index extensions.
      pub index_words: BTreeSet<InstId>,
++    pub index_address_adds: BTreeSet<InstId>,
 +    pub pointer_ints: BTreeSet<InstId>,
 +    pub pointer_high_words: BTreeSet<InstId>,
      /// The function's handle words ([`handle`]): integer loads of a handle-array element or of an
      /// argument-buffer member's resource id that only `inttoptr`s back to the handle read, and the
      /// members of the word webs that hold one class's handles (`memory::provenance::WordWebs`),
-@@ -1508,13 +1513,10 @@ pub fn object_region(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>) -> BResu
+@@ -1508,13 +1517,10 @@ pub fn object_region(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>) -> BResu
          signed: false,
      })?;
      let mut words = Vec::with_capacity(4);
@@ -2397,7 +2696,7 @@ index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..8103ce321f658bec668785df5cd581eb
          };
          let place = fb.device_place(at, u32_)?;
          let access = crate::spirv::ir::MemAccess {
-@@ -1550,11 +1552,14 @@ pub fn replay_guest_base(
+@@ -1550,11 +1556,14 @@ pub fn replay_guest_base(
      slot: SlotRef,
  ) -> BResult<SValue> {
      let table = cx.push_field(fb, PushField::RootTableAddress)?;
@@ -2414,7 +2713,7 @@ index e371b92b7ae28cef4df2354a7fe05a5f9779b12c..8103ce321f658bec668785df5cd581eb
      let u32_ = fb.module().ty(SType::Int {
          width: 32,
          signed: false,
-@@ -1855,9 +1860,13 @@ fn select_access(
+@@ -1855,9 +1864,13 @@ fn select_access(
      m: &mut Meter,
  ) -> Result<Access, Error> {
      let (targets, null, blob) = blob_roots(cx, ptr, value.is_some(), m)?;
@@ -2449,7 +2748,7 @@ index c905105f96e02e353b8b368eee2cbdf66e653bd6..e93df70a39815e2e52f868280c1b5be6
          _ => None,
      }
 diff --git a/crates/metal2vulkan/src/lower/access/pointer.rs b/crates/metal2vulkan/src/lower/access/pointer.rs
-index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea70c40399 100644
+index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..43f910a272081c7a370d09d3c8e87b00d9139dfb 100644
 --- a/crates/metal2vulkan/src/lower/access/pointer.rs
 +++ b/crates/metal2vulkan/src/lower/access/pointer.rs
 @@ -53,9 +53,10 @@
@@ -2465,7 +2764,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
  use crate::error::{AccessCause, Error, Feature, Unsupported};
  use crate::lower::arith::{Form, Held};
  use crate::lower::emit::{EmitCx, SlotMemo};
-@@ -421,17 +422,134 @@ fn static_escape(cx: &SelectCx<'_>, v: Value) -> Result<Option<Kind>, Error> {
+@@ -421,17 +422,142 @@ fn static_escape(cx: &SelectCx<'_>, v: Value) -> Result<Option<Kind>, Error> {
      })
  }
  
@@ -2533,17 +2832,25 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
 +    }
 +    for (id, inst) in cx.body.insts.iter() {
 +        m.tick(1)?;
-+        let stores_address = matches!(
-+            inst.kind,
++        let store = match inst.kind {
 +            InstKind::Store {
++                val,
 +                ptr,
 +                volatile: false,
 +                atomic: None,
 +                ..
 +            } if buffer_space(cx, ptr)
-+        );
-+        if !truncates(inst) && !shifts.contains(&id) && !stores_address {
++                || matches!(local::home_of(cx, ptr), Some(Home::Arena(_))) =>
++            {
++                Some((val, ptr))
++            }
++            _ => None,
++        };
++        if !truncates(inst) && !shifts.contains(&id) {
 +            inst.kind.for_each_value(|v| {
++                if store.is_some_and(|(val, ptr)| v == val && v != ptr) {
++                    return;
++                }
 +                if let Value::Inst(id) = v {
 +                    if pointers.remove(&id) {
 +                        m.release(bytes);
@@ -2604,7 +2911,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
          bytes: 8,
          path: if align.map_or(1, |a| a.bytes()) >= 4 {
              Path::Aligned
-@@ -509,6 +627,9 @@ pub fn select(
+@@ -509,6 +635,9 @@ pub fn select(
                  Some(Type::Int(b @ 1..=64)) => *b,
                  _ => return Err(refuse(AccessCause::PointerInteger)),
              };
@@ -2614,7 +2921,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
              Ok(Some(PointerValue::ToInt {
                  of: address(cx, *v, &k, m)?,
                  bits,
-@@ -534,7 +655,7 @@ pub fn select(
+@@ -534,7 +663,7 @@ pub fn select(
  /// or `None` for another representation.
  pub fn null_value(fb: &mut FunctionBuilder<'_>, ty: &DemoteTy) -> BResult<Option<SValue>> {
      if *ty == DemoteTy::Address {
@@ -2623,7 +2930,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
      }
      // A fat pointer `(root, offset)`.
      let (width, len) = match ty {
-@@ -660,8 +781,7 @@ fn biased(cx: &EmitCx<'_>) -> bool {
+@@ -660,8 +789,7 @@ fn biased(cx: &EmitCx<'_>) -> bool {
  }
  
  /// Buffer slot `slot`'s `SlotGuestBase` word (a `uvec2`, low word first) as a `u64`.
@@ -2633,7 +2940,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
      let u64_ = fb.module().ty(SType::Int {
          width: 64,
          signed: false,
-@@ -675,7 +795,7 @@ fn slot_word(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, slot: SlotRef) -
+@@ -675,7 +803,7 @@ fn slot_word(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, slot: SlotRef) -
  /// the low word with the carry into the high word (`psb::add_slot_offset`). Made once, before the
  /// body ([`make_ahead`]). What a pointer compare, a converted or stored pointer, and an access
  /// from the word below it read.
@@ -2642,7 +2949,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
      cx: &mut EmitCx<'_>,
      fb: &mut FunctionBuilder<'_>,
      slot: SlotRef,
-@@ -685,7 +805,14 @@ pub(super) fn slot_address(
+@@ -685,7 +813,14 @@ pub(super) fn slot_address(
          return Ok(address);
      }
      let address = match biased(cx) {
@@ -2658,7 +2965,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
          true => {
              let base = direct_base(cx, fb, slot)?;
              let bias = k32(fb, super::SLOT_ADDRESS_BIAS as u32)?;
-@@ -696,7 +823,7 @@ pub(super) fn slot_address(
+@@ -696,7 +831,7 @@ pub(super) fn slot_address(
      Ok(address)
  }
  
@@ -2667,7 +2974,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
  /// in the open block, where every later block recalls them: `EmitCx::load_push_fields` makes them
  /// in the function's first block, before the body, so no application of a function the body
  /// repeats makes them inside itself.
-@@ -706,7 +833,7 @@ pub(crate) fn make_ahead(
+@@ -706,7 +841,7 @@ pub(crate) fn make_ahead(
      slot: SlotRef,
  ) -> BResult<()> {
      direct_base(cx, fb, slot)?;
@@ -2676,7 +2983,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
      Ok(())
  }
  
-@@ -764,7 +891,7 @@ fn window_start(cx: &mut EmitCx<'_>, slot: usize) -> BResult<(SlotRef, i64)> {
+@@ -764,7 +899,7 @@ fn window_start(cx: &mut EmitCx<'_>, slot: usize) -> BResult<(SlotRef, i64)> {
  /// The Metal address of `a` (a `u64`) in the open block.
  fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) -> BResult<SValue> {
      match a {
@@ -2685,7 +2992,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
          // A wide pointer is the address it holds.
          Addr::Wide(p) => cx.operand(fb, *p),
          Addr::Static(s) => {
-@@ -778,9 +905,9 @@ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) ->
+@@ -778,9 +913,9 @@ fn emit_address(cx: &mut EmitCx<'_>, fb: &mut FunctionBuilder<'_>, a: &Addr) ->
              };
              for &(slot, r) in &s.targets {
                  let (slot, window) = window_start(cx, slot)?;
@@ -2697,7 +3004,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
                  acc = Some(match acc {
                      None => here,
                      Some(prev) => {
-@@ -834,11 +961,7 @@ fn truncated(fb: &mut FunctionBuilder<'_>, x: SValue, bits: u8) -> BResult<SValu
+@@ -834,11 +969,7 @@ fn truncated(fb: &mut FunctionBuilder<'_>, x: SValue, bits: u8) -> BResult<SValu
          let m = k64(fb, (1u64 << bits) - 1)?;
          return fb.binary(BinOp::BitwiseAnd, x, m);
      }
@@ -2710,7 +3017,7 @@ index 29d5e9feeb6d8d693d8846db4fda4e71e9b84a2c..7084fb1288ba21f5c02ae0247cd1cbea
      match bits {
          1 => {
              let one = k32(fb, 1)?;
-@@ -888,7 +1011,7 @@ pub fn emit(
+@@ -888,7 +1019,7 @@ pub fn emit(
          PointerValue::CompareAddresses { pred, a, b } => {
              let x = emit_address(cx, fb, a)?;
              let y = emit_address(cx, fb, b)?;
@@ -3196,7 +3503,7 @@ index 46a621fbe9ebbbb3276028fa97627516f071771f..d37ced82f2472671ead46a793c4020d9
      match sh {
          FieldShape::U32 => word(fb, lines, offset),
 diff --git a/crates/metal2vulkan/src/lower/arith/mod.rs b/crates/metal2vulkan/src/lower/arith/mod.rs
-index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0ebc7ac7533 100644
+index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..3a6db48abde8a14631529605b9234cdeded7660b 100644
 --- a/crates/metal2vulkan/src/lower/arith/mod.rs
 +++ b/crates/metal2vulkan/src/lower/arith/mod.rs
 @@ -207,6 +207,8 @@ pub enum ArithStrategy {
@@ -3208,7 +3515,15 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
      Bitcast {
          plan: BitcastPlan,
          from: Form,
-@@ -404,7 +406,7 @@ impl FamilyStrategy for ArithStrategy {
+@@ -309,6 +311,7 @@ pub enum ArithStrategy {
+     /// `i64` arithmetic whose only uses are narrow GEP indices, held as its low word
+     /// (`access::index`): a `u32` operation, so no 64-bit value is formed.
+     IndexWord(access::index::IndexWord),
++    IndexAddressAdd(access::index::AddressAdd),
+     /// A lane-wise operation on chunked vectors of `lanes` lanes: `parts` is the operation selected
+     /// for each distinct chunk size, `wide` which operands are chunked, and `result` the result's
+     /// representation.
+@@ -404,7 +407,7 @@ impl FamilyStrategy for ArithStrategy {
              S::Float { .. } | S::FNeg { .. } | S::FloatCompare { .. } => "arith.float",
              S::FastDivide { .. } => FAST_DIVIDE,
              S::NativeDivide { .. } => divide::NATIVE,
@@ -3217,7 +3532,23 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
              S::Bitcast {
                  plan: BitcastPlan::Packed { .. },
                  ..
-@@ -516,6 +518,8 @@ impl FamilyStrategy for ArithStrategy {
+@@ -472,6 +475,7 @@ impl FamilyStrategy for ArithStrategy {
+             S::Pack { .. } => "arith.unpack",
+             S::IndexExtension => "arith.index_extension",
+             S::IndexWord(_) => "arith.index_word",
++            S::IndexAddressAdd(_) => "arith.index_address_add",
+             S::SinCos { .. } => "arith.sincos",
+             S::ChunkedDot { .. } => "arith.chunked.dot",
+             S::Chunked { .. } => "arith.chunked",
+@@ -499,6 +503,7 @@ impl FamilyStrategy for ArithStrategy {
+             }
+             // Two operand conversions (a shift pair or a select each) and the operation.
+             S::IndexWord(_) => 32,
++            S::IndexAddressAdd(_) => 64,
+             S::Copy => 4,
+             // The mask and its constant.
+             S::Freeze(_) => 16,
+@@ -516,6 +521,8 @@ impl FamilyStrategy for ArithStrategy {
              // The bits' two conversions, the operation, and the mask's and its types' share.
              S::FNeg { .. } | S::Select => 8,
              S::Cast { from, to, .. } => 64 + conversion_words(*from, *to),
@@ -3226,7 +3557,7 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
              S::Bitcast {
                  plan: BitcastPlan::Packed { .. } | BitcastPlan::Words { .. } | BitcastPlan::Lanes,
                  from,
-@@ -1132,6 +1136,9 @@ pub fn select(
+@@ -1132,6 +1139,9 @@ pub fn select(
      inst: &Inst,
      m: &mut Meter,
  ) -> Result<ArithStrategy, Error> {
@@ -3236,7 +3567,17 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
      if let InstKind::Cast {
          op: CastOp::ZExt | CastOp::SExt,
          ..
-@@ -1413,6 +1420,16 @@ fn select_in(
+@@ -1142,6 +1152,9 @@ pub fn select(
+         }
+     }
+     if let InstKind::BinOp { .. } = &inst.kind {
++        if access::index::is_address_add(&cx.families.access, at) {
++            return access::index::select_address_add(cx, inst).map(ArithStrategy::IndexAddressAdd);
++        }
+         if access::index::is_index_word(cx, at) {
+             return access::index::select_word(cx, inst).map(ArithStrategy::IndexWord);
+         }
+@@ -1413,6 +1426,16 @@ fn select_in(
      })
  }
  
@@ -3253,7 +3594,7 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
  /// Select the cast `op` of `v`, instruction `inst`; with `chunk`, for one chunk (as
  /// [`select_in`]).
  fn select_cast(
-@@ -1422,7 +1439,16 @@ fn select_cast(
+@@ -1422,7 +1445,16 @@ fn select_cast(
      inst: &Inst,
      chunk: Option<u8>,
  ) -> Result<ArithStrategy, Error> {
@@ -3271,7 +3612,15 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
      let to = result_form_in(cx, inst, chunk)?;
      let kind = match op {
          CastOp::Trunc => CastKind::Trunc,
-@@ -2569,6 +2595,8 @@ fn arity(s: &ArithStrategy) -> Option<usize> {
+@@ -2536,6 +2568,7 @@ pub fn emit(
+             }
+         }
+         S::IndexWord(w) => access::index::emit_word(cx, fb, w)?,
++        S::IndexAddressAdd(w) => access::index::emit_address_add(cx, fb, w)?,
+         S::SinCos { shape, store, fast } => {
+             let p = nth(cx, &xs, 0)?;
+             let lib = lib(cx);
+@@ -2569,6 +2602,8 @@ fn arity(s: &ArithStrategy) -> Option<usize> {
          | S::Freeze(_)
          | S::Convert { .. }
          | S::Pack { .. }
@@ -3280,7 +3629,23 @@ index 9cb01f85b7d9499d4059dc4156a1b32a7e00dcbf..682614e2ebba0169073d8c8cfa58c0eb
          | S::ExtractConst(_)
          | S::SinCos { .. }
          | S::WordBitcast { .. }
-@@ -2688,6 +2716,11 @@ fn value(
+@@ -2579,6 +2614,7 @@ fn arity(s: &ArithStrategy) -> Option<usize> {
+         | S::Undef(_)
+         | S::IndexExtension
+         | S::IndexWord(_)
++        | S::IndexAddressAdd(_)
+         | S::PointerAggregate
+         | S::Handle(_)
+         | S::Forward(_)
+@@ -2602,6 +2638,7 @@ fn value(
+     Ok(match s {
+         S::IndexExtension
+         | S::IndexWord(_)
++        | S::IndexAddressAdd(_)
+         | S::SinCos { .. }
+         | S::PointerAggregate
+         | S::Handle(_)
+@@ -2688,6 +2725,11 @@ fn value(
              let p = a(cx, 0)?;
              ops::cast(fb, *kind, *from, *to, p)?
          }
@@ -4405,6 +4770,24 @@ index 04e51a1ed5fbfb67ab795e33784ed03ab861db31..029aab3fc4a653c36294ea2fd7e1e0b3
      let unit = match write.aspect() {
          SampleAspect::Stencil => {
              let from = fb.device_place_read_only(from, t.u8_)?;
+diff --git a/crates/metal2vulkan/src/pipeline/testing.rs b/crates/metal2vulkan/src/pipeline/testing.rs
+index 249d021da7555ca485f3bd534adf422ce010aa5d..bb542f15b2c5fbce2f896e001f564ab4f490a6de 100644
+--- a/crates/metal2vulkan/src/pipeline/testing.rs
++++ b/crates/metal2vulkan/src/pipeline/testing.rs
+@@ -114,6 +114,13 @@ pub fn profile(stem: &str) -> Result<DeviceProfile, String> {
+     Ok(dev.profile().clone())
+ }
+ 
++pub fn profile_with_int64(stem: &str) -> Result<DeviceProfile, String> {
++    let mut desc = description(stem)?;
++    desc.features.insert(crate::device::VkFeature::ShaderInt64);
++    let dev = Device::from_queries(desc).map_err(|e| format!("{stem}: {e}"))?;
++    Ok(dev.profile().clone())
++}
++
+ /// Committed profile `stem` without `features`. Without a feature the
+ /// runtime's floor requires (`runtime-floor` states each), the device is below that floor: a test
+ /// of a form only such a device takes builds it so.
 diff --git a/crates/metal2vulkan/src/spirv/builder/module.rs b/crates/metal2vulkan/src/spirv/builder/module.rs
 index a3fd8539f53adab6a4efb9dbc9b29c1a4d4b8dff..dcd021d8a53ed8a6167669aa969e37b18e0adaec 100644
 --- a/crates/metal2vulkan/src/spirv/builder/module.rs
@@ -4488,6 +4871,112 @@ index 4314dcc6bed6b79a565ca628dc989f6cc9dd32eb..53c673e4978856fd8f1fcaa4f0df2548
              continue;
          }
          converts += 1;
+diff --git a/crates/metal2vulkan/src/tests/engine_arith.rs b/crates/metal2vulkan/src/tests/engine_arith.rs
+index 9077f1e7c5e5115ac37ca690e18d78dd15d02a0f..5e3a3421edb58985ef8f1cac7120571c6f29d7d8 100644
+--- a/crates/metal2vulkan/src/tests/engine_arith.rs
++++ b/crates/metal2vulkan/src/tests/engine_arith.rs
+@@ -29,7 +29,7 @@ use crate::pipeline::artifact::PrecisionNote;
+ use crate::pipeline::sym::{ResourceKind, ResourceSlot, Stage};
+ use crate::pipeline::testing::{
+     compile, count_op, description, link_and_validate, llvm_assemble, meter, profile,
+-    AssembleError, Scratch,
++    profile_with_int64, AssembleError, Scratch,
+ };
+ use crate::spirv::interp::{run, Buffer, Config, Resources};
+ 
+@@ -1385,7 +1385,7 @@ fn arith_kernels_validate_and_compute_on_every_profile() {
+     let (mut met, mut refused) = (Vec::new(), Vec::new());
+     let mut computed = 0;
+     for stem in PROFILES {
+-        let p = profile(stem).expect("profile");
++        let p = profile_with_int64(stem).expect("profile with native 64-bit integers");
+         for kk in &ks {
+             let what = format!("{} on {stem}", kk.name);
+             let missing = kk.needs.iter().copied().find(|n| !has(&p, *n));
+@@ -1458,8 +1458,27 @@ fn no_module_holds_a_signed_remainder_opcode() {
+     };
+     for stem in PROFILES {
+         let p = profile(stem).expect("profile");
++        let native = profile_with_int64(stem).expect("profile with native 64-bit integers");
+         for kk in &ks {
+-            let a = compile(&bitcode, kk.name, &p)
++            let wide = matches!(kk.name, "srem_i64" | "srem_v2i64");
++            if wide
++                && !p
++                    .fields()
++                    .enabled
++                    .features
++                    .contains(&VkFeature::ShaderInt64)
++            {
++                assert!(
++                    matches!(
++                        compile(&bitcode, kk.name, &p),
++                        Err(Error::Unsupported(u)) if u.feature == Feature::Int64
++                    ),
++                    "{}",
++                    kk.name
++                );
++            }
++            let p = if wide { &native } else { &p };
++            let a = compile(&bitcode, kk.name, p)
+                 .unwrap_or_else(|e| panic!("{} on {stem}: {e}", kk.name));
+             let words = &a.module.words;
+             assert_eq!(
+diff --git a/crates/metal2vulkan/src/tests/engine_bit_manipulation.rs b/crates/metal2vulkan/src/tests/engine_bit_manipulation.rs
+index 33e250e45cce30d4bf512602596a468f71681962..9b8f479a8203c9e685abea778d32d140c143c506 100644
+--- a/crates/metal2vulkan/src/tests/engine_bit_manipulation.rs
++++ b/crates/metal2vulkan/src/tests/engine_bit_manipulation.rs
+@@ -13,12 +13,13 @@
+ 
+ use std::collections::BTreeMap;
+ 
+-use crate::device::DeviceProfile;
++use crate::device::{DeviceProfile, VkFeature};
++use crate::error::{Error, Feature};
+ use crate::lower::select::Plan;
+ use crate::pipeline::sym::{ResourceKind, ResourceSlot, Stage};
+ use crate::pipeline::testing::{
+     compile, engine_dir, link_and_validate, llvm_assemble, llvm_assemble_text, metal_assemble,
+-    profile, typed_module, AssembleError,
++    profile, profile_with_int64, typed_module, AssembleError,
+ };
+ use crate::spirv::interp::{run, Buffer, Config, Order, Resources};
+ use crate::spirv::ir::TypedModule;
+@@ -242,14 +243,31 @@ fn bit_ops_words(w: u64, n: u32) -> [u32; 48] {
+     r
+ }
+ 
+-/// `bit_ops` translates, links and validates on every committed profile, in both spellings,
+-/// with no precision note: every answer is exact, from 32-bit operations where the width is
+-/// another.
++/// `bit_ops` validates on each profile with Int64 and reports a typed refusal without it.
+ #[test]
+ fn the_bit_manipulation_fixture_translates_everywhere() {
+     let profiles = committed_profiles().expect("profiles");
+     for (what, bc) in spellings() {
+         for (stem, p) in &profiles {
++            let native;
++            let p = if p
++                .fields()
++                .enabled
++                .features
++                .contains(&VkFeature::ShaderInt64)
++            {
++                p
++            } else {
++                assert!(
++                    matches!(
++                        compile(&bc, "bit_ops", p),
++                        Err(Error::Unsupported(u)) if u.feature == Feature::Int64
++                    ),
++                    "{what} on {stem}"
++                );
++                native = profile_with_int64(stem).expect("profile with native 64-bit integers");
++                &native
++            };
+             let a =
+                 compile(&bc, "bit_ops", p).unwrap_or_else(|e| panic!("{what} on {stem}: {e:?}"));
+             assert_eq!(a.precision, [], "{what} on {stem}");
 diff --git a/crates/metal2vulkan/src/tests/engine_device_arena.rs b/crates/metal2vulkan/src/tests/engine_device_arena.rs
 index 06ba4ee8c8772eecf251587453fbc476f4a889af..a2fa95a10cc8a8d199ba353afd807788ff22152e 100644
 --- a/crates/metal2vulkan/src/tests/engine_device_arena.rs
@@ -4501,6 +4990,65 @@ index 06ba4ee8c8772eecf251587453fbc476f4a889af..a2fa95a10cc8a8d199ba353afd807788
                  if is_bytes(*a) || is_bytes(*b))
          })
          .count()
+diff --git a/crates/metal2vulkan/src/tests/engine_gep_index.rs b/crates/metal2vulkan/src/tests/engine_gep_index.rs
+index 8093eea0672effd2beface0516fd1014a3ac4b3a..91828d505b4789fd3d3b8a700465f6b9581b4946 100644
+--- a/crates/metal2vulkan/src/tests/engine_gep_index.rs
++++ b/crates/metal2vulkan/src/tests/engine_gep_index.rs
+@@ -10,18 +10,19 @@
+ //!   loop-header phi used after the loop, which reads the phi's value from the last iteration even
+ //!   when the latch has already written the next one.
+ //! - An `i64` index that is not such an extension (a 64-bit load, a shift right of the extended
+-//!   value) is a 64-bit value, a `u64`, and both profiles compile it exactly.
++//!   value) is a native 64-bit value, which requires `ShaderInt64`.
+ //!
+ //! `llvm-as` assembles the kernels; without it the tests skip visibly.
+ 
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+-use crate::device::DeviceProfile;
++use crate::device::{DeviceProfile, VkFeature};
++use crate::error::{Error, Feature};
+ use crate::lower::select::Plan;
+ use crate::pipeline::interface::PushLoc;
+ use crate::pipeline::sym::{ResourceKind, ResourceSlot, Stage};
+ use crate::pipeline::testing::{
+-    compile, link_and_validate, llvm_assemble, typed_module, AssembleError,
++    compile, link_and_validate, llvm_assemble, profile_with_int64, typed_module, AssembleError,
+ };
+ use crate::spirv::ids::{DemoteTy, ScalarTy};
+ use crate::spirv::interp::{run, Buffer, Config, Resources};
+@@ -564,8 +565,7 @@ type WideCase = (
+     i64,
+ );
+ 
+-/// An `i64` index that is not an index extension is a 64-bit value, a native `u64`. Both profiles
+-/// compile it and read the element exactly.
++/// Genuine 64-bit values remain native even when used as GEP indices.
+ #[test]
+ fn an_i64_index_that_is_not_an_extension_is_a_64_bit_value() {
+     let cases: [WideCase; 2] = [
+@@ -591,6 +591,21 @@ fn an_i64_index_that_is_not_an_extension_is_a_64_bit_value() {
+         };
+         for stem in PROFILES {
+             let p = profile_with(stem);
++            if !p
++                .fields()
++                .enabled
++                .features
++                .contains(&VkFeature::ShaderInt64)
++            {
++                assert!(
++                    matches!(
++                        compile(&bc, name, &p),
++                        Err(Error::Unsupported(u)) if u.feature == Feature::Int64
++                    ),
++                    "{name} {stem}"
++                );
++            }
++            let p = profile_with_int64(stem).expect("profile with native 64-bit integers");
+             let a = compile(&bc, name, &p).unwrap_or_else(|e| panic!("{name} {stem}: {e}"));
+             assert!(
+                 !a.strategies.entries.contains_key("arith.index_extension"),
 diff --git a/crates/metal2vulkan/src/tests/engine_identity_contain.rs b/crates/metal2vulkan/src/tests/engine_identity_contain.rs
 index f6de3c3d800b96dec392d7f84c4d810be6a5cc3d..89e3e06a66bad4b68522fb4406bda154520f3c94 100644
 --- a/crates/metal2vulkan/src/tests/engine_identity_contain.rs
@@ -4725,10 +5273,20 @@ index 5329244dfe6d94893277578d5bf12798a042d38f..7d0994f5fa85a3d967eed23965bd35ee
          .take(60)
          .collect::<Vec<_>>()
 diff --git a/crates/metal2vulkan/src/tests/engine_index_words.rs b/crates/metal2vulkan/src/tests/engine_index_words.rs
-index 48635c4e45b72882d6f100861d2879bd34401326..b26f6622bce0c36349a0abf2d0f520f1d2e1750d 100644
+index 48635c4e45b72882d6f100861d2879bd34401326..0c2c98886fa9498cb70949f8c4e527f2328f5223 100644
 --- a/crates/metal2vulkan/src/tests/engine_index_words.rs
 +++ b/crates/metal2vulkan/src/tests/engine_index_words.rs
-@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
+@@ -9,8 +9,7 @@
+ //! - An index word used in another block crosses it as a `u32`.
+ //! - `i64` arithmetic with any other use, a shift right, or a shift by 32 or more keeps its
+ //!   64-bit form, a `u64`.
+-//! - An index of a wide pointer (a loaded pointer) keeps its 64-bit form: its offset is 64-bit, so
+-//!   the low word would not do.
++//! - An index of a wide pointer (a loaded pointer) keeps both words: its offset is 64-bit.
+ //!
+ //! `llvm-as` assembles the kernels; without it the tests skip visibly.
+ 
+@@ -19,8 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
  use crate::air;
  use crate::air::ir::Value;
  use crate::budget::{Budget, Meter, LEDGER_BYTES};
@@ -4739,7 +5297,7 @@ index 48635c4e45b72882d6f100861d2879bd34401326..b26f6622bce0c36349a0abf2d0f520f1
  use crate::lower::access::index::index_values;
  use crate::lower::select::Plan;
  use crate::memory::static_root::analyze_memory;
-@@ -270,8 +270,8 @@ fn an_index_word_used_in_other_blocks_crosses_as_a_word() {
+@@ -270,8 +269,8 @@ fn an_index_word_used_in_other_blocks_crosses_as_a_word() {
      }
  }
  
@@ -4750,7 +5308,7 @@ index 48635c4e45b72882d6f100861d2879bd34401326..b26f6622bce0c36349a0abf2d0f520f1
  #[test]
  fn index_arithmetic_with_other_uses_or_operators_keeps_64_bits() {
      let cases = [
-@@ -303,6 +303,21 @@ fn index_arithmetic_with_other_uses_or_operators_keeps_64_bits() {
+@@ -303,6 +302,21 @@ fn index_arithmetic_with_other_uses_or_operators_keeps_64_bits() {
          };
          for stem in PROFILES {
              let p = profile_with(stem);
@@ -4772,6 +5330,126 @@ index 48635c4e45b72882d6f100861d2879bd34401326..b26f6622bce0c36349a0abf2d0f520f1
              let a = compile(&bc, name, &p).unwrap_or_else(|e| panic!("{name} {stem}: {e}"));
              assert!(
                  !a.strategies.entries.contains_key("arith.index_word"),
+@@ -313,8 +327,7 @@ fn index_arithmetic_with_other_uses_or_operators_keeps_64_bits() {
+     }
+ }
+ 
+-/// The index of a wide pointer (a pointer loaded from memory) is not an index word: its offset is
+-/// 64-bit, and is computed in 64 bits.
++/// A wide pointer's index retains the carry into its high word.
+ #[test]
+ fn a_wide_pointer_index_keeps_its_64_bit_form() {
+     let name = "wide_pointer_index";
+@@ -322,11 +335,49 @@ fn a_wide_pointer_index_keeps_its_64_bit_form() {
+     let Some(bc) = assemble_text(name, &kernel(name, body, ("long", 8))) else {
+         return;
+     };
+-    let p = profile_with("moltenvk-m3");
+-    let a = compile(&bc, name, &p).unwrap_or_else(|e| panic!("{e}"));
+-    assert!(!a.strategies.entries.contains_key("arith.index_word"));
+-    assert!(a.strategies.entries.contains_key("arith.int"));
+-    link_and_validate(&a, &p).unwrap_or_else(|e| panic!("L3: {e}"));
++    for (stem, p) in profiles() {
++        let a = compile(&bc, name, &p).unwrap_or_else(|e| panic!("{stem}: {e}"));
++        assert!(!a.strategies.entries.contains_key("arith.index_word"));
++        let paired = !p
++            .fields()
++            .enabled
++            .features
++            .contains(&VkFeature::ShaderInt64);
++        let strategy = if paired {
++            "arith.index_address_add"
++        } else {
++            "arith.int"
++        };
++        assert!(a.strategies.entries.contains_key(strategy), "{stem}");
++        link_and_validate(&a, &p).unwrap_or_else(|e| panic!("{stem}: L3: {e}"));
++        if paired {
++            assert!(super::engine_handles::count(&a, crate::spv::Op::IAddCarry as u16) > 0);
++        }
++        let (plan, m) = typed_module(&bc, name, &p).expect("module");
++        let data = pattern(128);
++        let base = super::identity_harness::buffer_address(0);
++        for (index, offset) in [(3u32, 16), (u32::MAX, 0)] {
++            let pointer = base
++                .wrapping_add(offset)
++                .wrapping_sub((u64::from(index) + 1) * 4);
++            let mut params = [0u8; 16];
++            params[..4].copy_from_slice(&index.to_le_bytes());
++            params[8..].copy_from_slice(&pointer.to_le_bytes());
++            let res = Resources {
++                buffers: vec![bound(0, &data), bound(1, &[0; 16]), bound(2, &params)],
++                push: push_bytes(&plan),
++                spec: Default::default(),
++            };
++            let res = super::identity_harness::bind(&m, res, &Default::default());
++            let out = run(&m, &Config::default(), res).unwrap_or_else(|e| panic!("{stem}: {e:?}"));
++            let offset = offset as usize;
++            assert_eq!(
++                out.buffers[1][..4],
++                data[offset..offset + 4],
++                "{stem} {index}"
++            );
++        }
++    }
+ }
+ 
+ /// The index-value scan is metered and linear. A kernel of `n` chains, each an index extension, an
+diff --git a/crates/metal2vulkan/src/tests/engine_integer_median3.rs b/crates/metal2vulkan/src/tests/engine_integer_median3.rs
+index ab324881b9165db5c55958f42804e4e40bb204e8..9988dfd96ef033a52d872e945b1c39c7efcd0dc3 100644
+--- a/crates/metal2vulkan/src/tests/engine_integer_median3.rs
++++ b/crates/metal2vulkan/src/tests/engine_integer_median3.rs
+@@ -11,12 +11,13 @@
+ 
+ use std::collections::BTreeMap;
+ 
+-use crate::device::DeviceProfile;
++use crate::device::{DeviceProfile, VkFeature};
++use crate::error::{Error, Feature};
+ use crate::lower::select::Plan;
+ use crate::pipeline::sym::{ResourceKind, ResourceSlot, Stage};
+ use crate::pipeline::testing::{
+-    compile, engine_dir, link_and_validate, llvm_assemble, metal_assemble, profile, typed_module,
+-    AssembleError,
++    compile, engine_dir, link_and_validate, llvm_assemble, metal_assemble, profile,
++    profile_with_int64, typed_module, AssembleError,
+ };
+ use crate::spirv::interp::{run, Buffer, Config, Order, Resources};
+ use crate::spirv::ir::TypedModule;
+@@ -201,13 +202,31 @@ fn spellings() -> Vec<(&'static str, Vec<u8>)> {
+     out
+ }
+ 
+-/// `median3_ops` translates, links and validates on every committed profile, in both spellings,
+-/// with no precision note: every answer is exact.
++/// `median3_ops` validates on each profile with Int64 and reports a typed refusal without it.
+ #[test]
+ fn the_integer_median3_fixture_translates_everywhere() {
+     let profiles = committed_profiles().expect("profiles");
+     for (what, bc) in spellings() {
+         for (stem, p) in &profiles {
++            let native;
++            let p = if p
++                .fields()
++                .enabled
++                .features
++                .contains(&VkFeature::ShaderInt64)
++            {
++                p
++            } else {
++                assert!(
++                    matches!(
++                        compile(&bc, ENTRY, p),
++                        Err(Error::Unsupported(u)) if u.feature == Feature::Int64
++                    ),
++                    "{what} on {stem}"
++                );
++                native = profile_with_int64(stem).expect("profile with native 64-bit integers");
++                &native
++            };
+             let a = compile(&bc, ENTRY, p).unwrap_or_else(|e| panic!("{what} on {stem}: {e:?}"));
+             assert_eq!(a.precision, [], "{what} on {stem}");
+             link_and_validate(&a, p).unwrap_or_else(|e| panic!("{what} on {stem}: {e}"));
 diff --git a/crates/metal2vulkan/src/tests/engine_mesh.rs b/crates/metal2vulkan/src/tests/engine_mesh.rs
 index 9d8649ad2e750a22da07942a9a84566d49e51c2b..70ac6cc3497d366560d98a6d92bfd0742c5fb353 100644
 --- a/crates/metal2vulkan/src/tests/engine_mesh.rs
