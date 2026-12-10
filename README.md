@@ -1,5 +1,8 @@
 # iDroid
 
+This standalone repository adapts [tiann/idroid](https://github.com/tiann/idroid)
+for the [Xiaomi 13 (fuxi) and its Adreno 740 GPU](gpu/README.md#xiaomi-13-fuxi).
+
 iDroid runs the user space of an unmodified iOS firmware on Android: launchd, about two
 hundred daemons, backboardd and SpringBoard, up to the Home Screen. The firmware's code
 runs natively on the Android device's arm64 CPU, inside an ordinary app, without root.
